@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="44%" r="65%">
+      <stop offset="0%" stop-color="#3a2d18"/>
+      <stop offset="55%" stop-color="#1c1a1c"/>
+      <stop offset="100%" stop-color="#100f12"/>
+    </radialGradient>
+    <radialGradient id="aura" cx="50%" cy="44%" r="40%">
+      <stop offset="0%" stop-color="#fff4c4" stop-opacity="0.75"/>
+      <stop offset="45%" stop-color="#f2c14e" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#f2c14e" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fff0b8"/>
+      <stop offset="45%" stop-color="#d4a445"/>
+      <stop offset="100%" stop-color="#8c6320"/>
+    </linearGradient>
+    <linearGradient id="light" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="55%" stop-color="#ffe89e"/>
+      <stop offset="100%" stop-color="#e3a936"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="8" y="8" width="240" height="240" rx="44" fill="url(#bg)" stroke="url(#gold)" stroke-width="9"/>
+  <rect x="24" y="24" width="208" height="208" rx="31" fill="none" stroke="#c99d46" stroke-opacity="0.35" stroke-width="2"/>
+
+  <circle cx="128" cy="112" r="90" fill="url(#aura)"/>
+
+  <g stroke="url(#gold)" stroke-width="2.5" stroke-linecap="round" opacity="0.7">
+    <line x1="128" y1="36" x2="128" y2="54"/>
+    <line x1="74" y1="58" x2="86" y2="70"/>
+    <line x1="182" y1="58" x2="170" y2="70"/>
+    <line x1="54" y1="112" x2="70" y2="112"/>
+    <line x1="202" y1="112" x2="186" y2="112"/>
+    <line x1="76" y1="162" x2="87" y2="152"/>
+    <line x1="180" y1="162" x2="169" y2="152"/>
+  </g>
+
+  <circle cx="128" cy="112" r="56" fill="none" stroke="url(#gold)" stroke-width="3.5" opacity="0.9"/>
+  <circle cx="128" cy="112" r="46" fill="none" stroke="#ffe89e" stroke-width="1.2" opacity="0.45"/>
+
+  <path d="M128 50 L139 98 L184 112 L139 126 L128 172 L117 126 L72 112 L117 98 Z" fill="url(#light)"/>
+  <circle cx="128" cy="112" r="10" fill="#fffdf2"/>
+
+  <rect x="64" y="192" width="128" height="14" rx="7" fill="#241e16" stroke="#8c6320" stroke-opacity="0.6" stroke-width="1"/>
+  <rect x="65" y="193" width="94" height="12" rx="6" fill="url(#light)"/>
+  <rect x="159" y="193" width="22" height="12" rx="4" fill="#ffe89e" opacity="0.35"/>
+</svg>

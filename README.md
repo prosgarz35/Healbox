@@ -1,4 +1,11 @@
-# Healbox v3.5
+<p align="center">
+  <picture>
+    <source type="image/svg+xml" srcset="logo.svg">
+    <img src="logo.png" alt="Healbox logo" width="128" height="128">
+  </picture>
+</p>
+
+# Healbox v1.0
 
 Lightweight, single-file 5-player party healing addon for **World of Warcraft 3.3.5a (`30300`)**.
 
@@ -23,11 +30,9 @@ Lightweight, single-file 5-player party healing addon for **World of Warcraft 3.
 - **Per-character settings** (`SavedVariablesPerCharacter: HealboxDB`): button count (`1–15`), frame scale (`0.5–2.0`), predicted heal toggle, and saved anchor position.
 - **Low overhead**: flat spell caches, cached `SetVertexColor` state, `OnUpdate` timer (0.15s) sleeps automatically when no unit frames are visible.
 
-## Installation
+## Install
 
-1. Copy the `Healbox` folder (including `Libs\`) into:
-   `World of Warcraft 3.3.5a\Interface\AddOns\Healbox`
-2. Restart the game client and enable **Healbox v3.5** in the AddOns menu.
+Copy `Healbox` into `Interface\AddOns\`.
 
 ## Usage
 
