@@ -1,10 +1,19 @@
 ## Interface: 30300
-## Title: Healbox v3.1
-## Notes: Performance-optimized party frame addon for WotLK 3.3.5a
-## Author: prosgarz35 (Ace3/Healium patterns)
-## Version: 3.1
+## Title: Healbox v3.5
+## Notes: Performance-optimized party frame addon for WotLK 3.3.5a with LibHealComm-4.0 support
+## Author: prosgarz35
+## Version: 3.5
 ## SavedVariablesPerCharacter: HealboxDB
+## OptionalDeps: LibHealComm-4.0
 ## X-Website: https://gitverse.ru/prosgarz35/Healbox
 ## X-Repository: https://github.com/prosgarz35/Healbox
 
+# 1. Загрузка базовых менеджеров (общие для всех библиотек)
+Libs\LibStub\LibStub.lua
+Libs\CallbackHandler-1.0\CallbackHandler-1.0.lua
+
+# 2. Загрузка сторонних библиотек
+Libs\LibHealComm-4.0\LibHealComm-4.0.xml
+
+# 3. Загрузка основного скрипта аддона
 Healbox.lua

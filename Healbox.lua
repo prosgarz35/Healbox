@@ -1,4 +1,4 @@
-﻿---@diagnostic disable: unnecessary-if, assign-type-mismatch, param-type-mismatch
+---@diagnostic disable: unnecessary-if, assign-type-mismatch, param-type-mismatch
 ---@type string
 local addonName = ...
 
@@ -9,45 +9,34 @@ local addonName = ...
 ---@field icons table<number, string|nil>
 ---@field positions table<string, any>
 
----@class Healbox
----@field activeFrames table<any, boolean>
----@field unitFrames table<string, table<any, boolean>>
----@field activeSpellsHash table<string, boolean>
----@field canCure table<string, boolean>
----@field pendingButtonUpdate boolean
----@field pendingRosterUpdate boolean
----@field partyContainer any
-local Healbox = {}
+local Healbox = {
+	activeFrames = {},
+	unitFrames = {},
+	activeSpellsHash = {},
+	canCure = { Curse = false, Disease = false, Magic = false, Poison = false },
+	usableCache = {},
+	manaCache = {},
+	actualSpell = {},
+	mainSpell = {},
+	pendingButtonUpdate = false,
+	pendingRosterUpdate = false,
+	pendingPredictUpdate = false,
+}
 
 local MAX_BUTTONS = 15
-
--- Weak tables for automatic cleanup (Ace3/Healium pattern - reduces GC pressure)
-Healbox.activeFrames = setmetatable({}, {__mode='k'})
-Healbox.unitFrames = {}  -- Still needs strong keys for unit lookup
-Healbox.activeSpellsHash = {}
-Healbox.canCure = { Curse = false, Disease = false, Magic = false, Poison = false }
-Healbox.usableCache = {}
-Healbox.manaCache = {}
-Healbox.resolvedSpells = {}  -- Cache for macro -> spell resolution
-Healbox.pendingButtonUpdate = false
-Healbox.pendingRosterUpdate = false
-Healbox.needsCacheUpdate = false
-
--- Shared spacer string for tooltips (reduce GC)
 local SPACER = " "
 
 local _G = _G
 local wipe, unpack, pairs, ipairs, type, next = wipe, unpack, pairs, ipairs, type, next
-local math_max, math_floor = math.max, math.floor
+local math_max, math_min, math_floor = math.max, math.min, math.floor
 local string_format = string.format
 
 local CreateFrame, UIParent, GameTooltip = _G.CreateFrame, _G.UIParent, _G.GameTooltip
 local IsUsableSpell, IsSpellInRange = _G.IsUsableSpell, _G.IsSpellInRange
-local UnitIsVisible, UnitIsDeadOrGhost, UnitExists, UnitName = _G.UnitIsVisible, _G.UnitIsDeadOrGhost, _G.UnitExists, _G.UnitName
+local UnitIsVisible, UnitIsDeadOrGhost, UnitIsConnected, UnitExists, UnitName = _G.UnitIsVisible, _G.UnitIsDeadOrGhost, _G.UnitIsConnected, _G.UnitExists, _G.UnitName
 local UnitHealth, UnitHealthMax, UnitPower, UnitPowerMax, UnitPowerType = _G.UnitHealth, _G.UnitHealthMax, _G.UnitPower, _G.UnitPowerMax, _G.UnitPowerType
 local UnitBuff, UnitDebuff = _G.UnitBuff, _G.UnitDebuff
 local PickupSpell, ClearCursor = _G.PickupSpell, _G.ClearCursor
-
 
 -- Caching global functions for Lua 5.1 performance
 local print = _G.print
@@ -72,16 +61,35 @@ local GetCursorInfo = _G.GetCursorInfo
 ---@type fun(index: number): string|nil
 local GetMacroInfo = _G.GetMacroInfo
 local GetMacroSpell = _G.GetMacroSpell
+local GetMacroIndexByName = _G.GetMacroIndexByName
+
+local function ResolveMacroIndex(spell)
+	local arg = spell:sub(7)
+	local idx = GetMacroIndexByName(arg)
+	return (idx and idx > 0) and idx or tonumber(arg)
+end
 
 ---@type fun(index: number, bookType: string): boolean
 local IsPassiveSpell = _G.IsPassiveSpell
+
+-- Caching frequently used globals (Lua 5.1 CPU optimization)
+local GetMacroBody = _G.GetMacroBody
+local PickupMacro = _G.PickupMacro
+local PowerBarColor = _G.PowerBarColor
+local UnitGUID = _G.UnitGUID
+local GetSpellCooldown = _G.GetSpellCooldown
+local CooldownFrame_SetTimer = _G.CooldownFrame_SetTimer
+local GetRaidTargetIndex = _G.GetRaidTargetIndex
+local SetRaidTargetIconTexture = _G.SetRaidTargetIconTexture
+local GetTime = _G.GetTime
 
 local EventFrame = CreateFrame("Frame")
 
 ---@type HealboxDB
 local DB = {
 	buttonCount = 5, scale = 1.0,
-	spells = {}, icons = {}, positions = {}
+	spells = {}, icons = {}, positions = {},
+	showPredictBar = true  -- Default: enabled
 }
 
 ---@type table<string, boolean|nil>
@@ -116,13 +124,16 @@ local SPELL_LIST = {
 	{ 520869, { Poison = true, Disease = true } }
 }
 
----@type table<string, number>
+local PRIORITY_ORDER = { "Curse", "Disease", "Magic", "Poison" }
 local DEBUFF_PRIORITY = { Curse = 1, Disease = 2, Magic = 3, Poison = 4 }
+local foundDebuffs = {}
 
----@type table<string, number[]>
+---@type table<string, {r: number, g: number, b: number}>
 local DEBUFF_COLOR = {
-	Magic   = { 0.00, 0.80, 1.00 }, Curse   = { 0.90, 0.00, 1.00 },
-	Disease = { 0.90, 0.50, 0.00 }, Poison  = { 0.00, 1.00, 0.00 }
+	Magic   = { r = 0.00, g = 0.80, b = 1.00 },
+	Curse   = { r = 0.90, g = 0.00, b = 1.00 },
+	Disease = { r = 0.90, g = 0.50, b = 0.00 },
+	Poison  = { r = 0.00, g = 1.00, b = 0.00 }
 }
 
 local BACKDROP_TPL = {
@@ -170,6 +181,16 @@ local function CreateCurseBar(parent, sizeX, sizeY, edgeSize)
 	return cb
 end
 
+local function CreatePredictBar(parent)
+	local bar = CreateFrame("StatusBar", parent:GetName().."_PredictBar", parent)
+	bar:SetSize(116, 24) -- Height matches healthBar
+	bar:SetPoint("TOPLEFT", parent, "TOPLEFT", 2, -2) -- Same anchor as healthBar
+	bar:SetStatusBarTexture("Interface/TargetingFrame/UI-StatusBar")
+	bar:SetStatusBarColor(0.2, 0.8, 0.2, 0.6) -- Semi-transparent bright green
+	bar:Hide()
+	return bar
+end
+
 local function CreateSpellButton(parent, index)
 	local btn = CreateFrame("Button", parent:GetName().."_Spell"..index, parent, "SecureActionButtonTemplate")
 	btn:SetSize(28, 28)
@@ -185,6 +206,11 @@ local function CreateSpellButton(parent, index)
 	btn.icon:SetAllPoints()
 	btn.icon:SetTexture("Interface/Icons/INV_Misc_QuestionMark")
 	btn.icon:SetVertexColor(0.5, 0.5, 0.5)
+	btn:SetHighlightTexture("Interface/Buttons/ButtonHilight-Square", "ADD")
+	btn:SetPushedTexture("Interface/Buttons/UI-Quickslot-Depress")
+
+	btn.cooldown = CreateFrame("Cooldown", btn:GetName().."CD", btn, "CooldownFrameTemplate")
+	btn.cooldown:SetAllPoints()
 
 	btn.CurseBar = CreateCurseBar(btn, 36, 36, 28)
 	
@@ -201,6 +227,7 @@ local function InitialConfigFunction(self)
 	self:SetBackdrop(BACKDROP_TPL)
 	self:SetBackdropColor(0, 0, 0, 0.8)
 	self:SetBackdropBorderColor(0.5, 0.5, 0.5, 1)
+	self:SetAttribute("type1", "target")
 	self:RegisterForClicks("AnyUp")
 
 	self.healthBar = CreateBar(self, "HealthBar", 24, {0, 1, 0})
@@ -210,6 +237,17 @@ local function InitialConfigFunction(self)
 	self.healthBar.hpText = self.healthBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	self.healthBar.hpText:SetPoint("RIGHT", -6, 0)
 
+	self.raidIcon = self.healthBar:CreateTexture(nil, "OVERLAY")
+	self.raidIcon:SetSize(14, 14)
+	self.raidIcon:SetPoint("CENTER")
+	self.raidIcon:SetTexture("Interface/TargetingFrame/UI-RaidTargetingIcons")
+	self.raidIcon:Hide()
+	
+	self.predictBar = CreatePredictBar(self)
+	
+	-- healthBar must render above predictBar
+	self.healthBar:SetFrameLevel(self.predictBar:GetFrameLevel() + 1)
+	
 	self.manaBar = CreateBar(self, "ManaBar", 4, {0, 0, 1}, self.healthBar)
 	
 	self.CurseBar = CreateCurseBar(self, 124, 32, 16)
@@ -222,7 +260,7 @@ local function InitialConfigFunction(self)
 	for i = 1, 4 do self.buffFrames[i] = CreateBuffFrame(self, i) end
 	for i = 1, MAX_BUTTONS do self.spellButtons[i] = CreateSpellButton(self, i) end
 
-	Healbox.activeFrames[self] = true
+	Healbox.activeFrames[#Healbox.activeFrames + 1] = self
 	Healbox:UpdateButtons()
 
 	self:SetScript("OnShow", function(f) Healbox:OnFrameShow(f) end)
@@ -265,14 +303,20 @@ function Healbox:CreatePartyHeader()
 	header:SetAttribute("showSolo", true)
 	header:SetAttribute("yOffset", -1)
 	
+	-- Pre-allocate all 5 party buttons at login so combat roster joins work
+	header:SetAttribute("maxColumns", 1)
+	header:SetAttribute("unitsPerColumn", 5)
+
 	local pos = DB.positions["Party"]
 	local p, rp, x, y = "TOPLEFT", "TOPLEFT", 100, -200
 	if pos then
 		p, rp, x, y = pos.point or p, pos.relativePoint or rp, pos.x or x, pos.y or y
 	end
-	
+
 	container:SetPoint(p, UIParent, rp, x, y)
+	header:SetAttribute("startingIndex", -4)
 	header:Show()
+	header:SetAttribute("startingIndex", 1)
 	container.header = header
 	self.partyContainer = container
 end
@@ -295,56 +339,74 @@ function Healbox:CreateOptionsUI()
 		_G[slider:GetName().."Low"]:SetText(minVal)
 		_G[slider:GetName().."High"]:SetText(maxVal)
 		
-		slider:SetScript("OnValueChanged", function(_, val)
+		local function OnChanged(_, val)
 			if step >= 1 then val = math_floor(val + 0.5) end
 			label:SetText(text .. ": " .. string_format(formatStr, val))
 			DB[dbKey] = val
 			if updateFunc then updateFunc() end
-		end)
+		end
+		slider:SetScript("OnValueChanged", OnChanged)
 		
-		slider:SetValue(DB[dbKey] or minVal)
+		local initVal = DB[dbKey] or minVal
+		slider:SetValue(initVal)
+		OnChanged(slider, initVal)
 		return slider
 	end
 
 	CreateSlider("ButtonCount", "Number of Buttons", 1, MAX_BUTTONS, 1, -60, "%.0f", "buttonCount", function() Healbox:UpdateButtons() end)
 	CreateSlider("Scale", "Scale", 0.5, 2.0, 0.05, -110, "%.2f", "scale", function() Healbox:UpdateScale() end)
+	
+	-- PredictBar toggle (CheckButton for 3.3.5a)
+	local predictBarToggle = CreateFrame("CheckButton", "HealboxPredictBarToggle", panel, "InterfaceOptionsCheckButtonTemplate")
+	predictBarToggle:SetPoint("TOPLEFT", 16, -160)
+	_G[predictBarToggle:GetName().."Text"]:SetText("Show Predicted Heals")
+	
+	-- CheckButtons in WotLK use OnClick, and GetChecked() returns 1/nil
+	predictBarToggle:SetScript("OnClick", function(self)
+		DB.showPredictBar = (self:GetChecked() and true or false)
+		Healbox:UpdatePredictBarVisibility()
+	end)
+	
+	-- Ensure default value is respected safely
+	if DB.showPredictBar == nil then DB.showPredictBar = true end
+	predictBarToggle:SetChecked(DB.showPredictBar)
 
 	InterfaceOptions_AddCategory(panel)
 end
 
+function Healbox:UpdatePredictBarVisibility()
+	self.pendingPredictUpdate = true
+	if not DB.showPredictBar then
+		for i = 1, #self.activeFrames do
+			self.activeFrames[i].predictBar:Hide()
+		end
+	end
+end
+
+function Healbox:TriggerPredictUpdate()
+	self.pendingPredictUpdate = true
+end
+
 function Healbox:ADDON_LOADED(name)
 	if name ~= addonName then return end
-	
 	EventFrame:UnregisterEvent("ADDON_LOADED")
-	
-	local savedDB = rawget(_G, "HealboxDB")
-	if type(savedDB) ~= "table" then
-		savedDB = {}
-	end
-	
+
+	local savedDB = type(_G.HealboxDB) == "table" and _G.HealboxDB or {}
 	for k, v in pairs(DB) do
 		if savedDB[k] == nil then
-			if type(v) == "table" then
-				savedDB[k] = {}
-			else
-				savedDB[k] = v
-			end
+			savedDB[k] = type(v) == "table" and {} or v
 		end
 	end
-	DB = savedDB ---@type HealboxDB
-	rawset(_G, "HealboxDB", DB)
-	
+	DB = savedDB
+	_G.HealboxDB = DB
+
 	self:CreateOptionsUI()
-	
-	rawset(_G, "SLASH_HEALBOX1", "/healbox")
-	rawset(_G, "SLASH_HEALBOX2", "/hb")
-	
-	local scl = rawget(_G, "SlashCmdList")
-	if scl then
-		scl["HEALBOX"] = function()
-			InterfaceOptionsFrame_OpenToCategory("Healbox")
-			InterfaceOptionsFrame_OpenToCategory("Healbox")
-		end
+
+	_G.SLASH_HEALBOX1 = "/healbox"
+	_G.SLASH_HEALBOX2 = "/hb"
+	_G.SlashCmdList["HEALBOX"] = function()
+		InterfaceOptionsFrame_OpenToCategory("Healbox")
+		InterfaceOptionsFrame_OpenToCategory("Healbox")
 	end
 end
 
@@ -366,25 +428,34 @@ function Healbox:PLAYER_LOGIN()
 	
 	EventFrame:RegisterEvent("UNIT_HEALTH")
 	EventFrame:RegisterEvent("UNIT_MAXHEALTH")
+	EventFrame:RegisterEvent("UNIT_CONNECTION")
+	EventFrame:RegisterEvent("UNIT_NAME_UPDATE")
 	EventFrame:RegisterEvent("UNIT_AURA")
 	
 	for ev in pairs(unitPowerEvents) do EventFrame:RegisterEvent(ev) end
 
 	EventFrame:RegisterEvent("PARTY_MEMBERS_CHANGED")
+	EventFrame:RegisterEvent("RAID_ROSTER_UPDATE")
+	EventFrame:RegisterEvent("RAID_TARGET_UPDATE")
+	EventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+	EventFrame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 	EventFrame:RegisterEvent("SPELLS_CHANGED")
+	EventFrame:RegisterEvent("UPDATE_MACROS")
 	EventFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
 	EventFrame:RegisterEvent("SPELL_UPDATE_COOLDOWN")
 	EventFrame:RegisterEvent("SPELL_UPDATE_USABLE")
-end
 
-function Healbox:UpdateRoster()
-	if InCombatLockdown() then
-		self.pendingRosterUpdate = true
-		return
-	end
-	if self.partyContainer and self.partyContainer.header then
-		self.partyContainer.header:Hide()
-		self.partyContainer.header:Show()
+	-- LibHealComm-4.0 Integration (delayed to PLAYER_LOGIN to ensure all addons are loaded)
+	-- Dual fallback: LibStub (Ace3 standard) or _G (standalone/VuhDo/X-Perl)
+	local HealComm = (LibStub and LibStub:GetLibrary("LibHealComm-4.0", true)) or _G.LibHealComm
+	if HealComm then
+		self.HealComm = HealComm
+		HealComm.RegisterCallback(self, "HealComm_HealStarted", "TriggerPredictUpdate")
+		HealComm.RegisterCallback(self, "HealComm_HealUpdated", "TriggerPredictUpdate")
+		HealComm.RegisterCallback(self, "HealComm_HealDelayed", "TriggerPredictUpdate")
+		HealComm.RegisterCallback(self, "HealComm_HealStopped", "TriggerPredictUpdate")
+		HealComm.RegisterCallback(self, "HealComm_ModifierChanged", "TriggerPredictUpdate")
+		HealComm.RegisterCallback(self, "HealComm_GUIDDisappeared", "TriggerPredictUpdate")
 	end
 end
 
@@ -394,6 +465,7 @@ function Healbox:OnUnitEvent(event, unit)
 	if not self.unitFrames[unit] then return end
 	local isHealth = (event == "UNIT_HEALTH" or event == "UNIT_MAXHEALTH")
 	local isAura = (event == "UNIT_AURA")
+	local isName = (event == "UNIT_NAME_UPDATE")
 	
 	for frame in pairs(self.unitFrames[unit]) do 
 		if isHealth then 
@@ -401,20 +473,32 @@ function Healbox:OnUnitEvent(event, unit)
 		elseif isAura then 
 			self:UpdateUnitBuffs(frame, unit)
 			self:UpdateUnitDebuffs(frame, unit)
+		elseif isName then
+			frame.healthBar.text:SetText(UnitName(unit) or "Unknown")
 		else 
 			self:UpdateUnitMana(frame, unit) 
 		end
 	end
 end
 
+-- WoW 3.3.5a SecureGroupHeader can stay blank after roster/combat/zone transitions
+function Healbox:RefreshHeader()
+	if InCombatLockdown() then
+		self.pendingRosterUpdate = true
+		return
+	end
+	self.pendingRosterUpdate = false
+	local h = self.partyContainer and self.partyContainer.header
+	if h then h:Hide(); h:Show() end
+end
+
 function Healbox:PLAYER_REGEN_ENABLED()
-	if self.pendingButtonUpdate then 
+	if self.pendingButtonUpdate then
 		self.pendingButtonUpdate = false
-		self:UpdateButtons() 
+		self:UpdateButtons()
 	end
 	if self.pendingRosterUpdate then
-		self.pendingRosterUpdate = false
-		self:UpdateRoster()
+		self:RefreshHeader()
 	end
 end
 
@@ -422,41 +506,60 @@ function Healbox:SPELLS_CHANGED()
 	self:UpdateSpells()
 end
 
+Healbox.UPDATE_MACROS = Healbox.SPELLS_CHANGED
+
 function Healbox:UpdateSpells()
 	wipe(self.activeSpellsHash)
-	wipe(self.resolvedSpells) -- Clear macro -> spell cache
+	wipe(self.actualSpell)
+	wipe(self.mainSpell)
 	for k in pairs(self.canCure) do self.canCure[k] = false end
 
 	local count = DB.buttonCount
 	local spells = DB.spells
 	local icons = DB.icons
-	
+
 	for i = 1, MAX_BUTTONS do
 		local spellName = spells[i]
 		if type(spellName) == "string" and spellName ~= "" then
-			-- Resolve macro to actual spell for API calls
 			local actualSpell = spellName
+			local mIndex
 			if spellName:sub(1, 6) == "macro:" then
-				local mIndex = tonumber(spellName:sub(7))
-				actualSpell = GetMacroSpell(mIndex) or spellName
+				mIndex = ResolveMacroIndex(spellName)
+				actualSpell = (mIndex and GetMacroSpell(mIndex)) or spellName
+				local macroText = mIndex and GetMacroBody(mIndex)
+				if type(macroText) == "string" then
+					local castLine = macroText:match("/cast%s+([^\n]+)")
+					if castLine then
+						local clean = castLine:gsub("%[.-]%s*", ""):match("^([^;]+)")
+						clean = clean and clean:match("^%s*(.-)%s*$")
+						if clean and clean ~= "" then self.mainSpell[spellName] = clean end
+					end
+				end
 			end
-			self.resolvedSpells[spellName] = actualSpell
-
+			self.actualSpell[spellName] = actualSpell
 			self.activeSpellsHash[actualSpell] = true
-			if not icons[i] then _, _, icons[i] = GetSpellInfo(actualSpell) end
-			
+
+			if mIndex then
+				local _, _, mIcon = GetSpellInfo(actualSpell)
+				if not mIcon then _, _, mIcon = GetMacroInfo(mIndex) end
+				if mIcon then icons[i] = mIcon end
+			elseif not icons[i] then
+				_, _, icons[i] = GetSpellInfo(actualSpell)
+			end
+
 			if i <= count then
 				local cure = CuresByName[actualSpell]
-				if cure then 
-					for k, v in pairs(cure) do if v then self.canCure[k] = true end end 
+				if cure then
+					for k, v in pairs(cure) do if v then self.canCure[k] = true end end
 				end
 			end
 		end
 	end
-	
+
 	self:UpdateSpellCache()
-	
-	for frame in pairs(self.activeFrames) do
+
+	for i = 1, #self.activeFrames do
+		local frame = self.activeFrames[i]
 		if frame.TargetUnit then self:UpdateUnitDebuffs(frame, frame.TargetUnit) end
 	end
 	self:UpdateButtons()
@@ -468,10 +571,28 @@ function Healbox:UpdateSpellCache()
 	for i = 1, count do
 		local spellName = spells[i]
 		if type(spellName) == "string" and spellName ~= "" then
-			local actualSpell = self.resolvedSpells[spellName] or spellName
-			local isUsable, notEnoughMana = IsUsableSpell(actualSpell)
+			local isUsable, notEnoughMana = IsUsableSpell(self.actualSpell[spellName] or spellName)
 			self.usableCache[spellName] = isUsable
 			self.manaCache[spellName] = notEnoughMana
+		end
+	end
+end
+
+function Healbox:UpdateCooldowns()
+	local count, spells = DB.buttonCount, DB.spells
+	for i = 1, count do
+		local spellName = spells[i]
+		local start, duration, enabled
+		if type(spellName) == "string" and spellName ~= "" then
+			start, duration, enabled = GetSpellCooldown(self.actualSpell[spellName] or spellName)
+		end
+		for fi = 1, #self.activeFrames do
+			local cd = self.activeFrames[fi].spellButtons[i].cooldown
+			if start and duration and duration > 0 and enabled == 1 then
+				CooldownFrame_SetTimer(cd, start, duration, enabled)
+			else
+				cd:Hide()
+			end
 		end
 	end
 end
@@ -492,37 +613,40 @@ function Healbox:UpdateButtons()
 	local spells = DB.spells
 	local icons = DB.icons
 	
-	for frame in pairs(self.activeFrames) do
-		local lastVisibleElement = frame 
-		
+	for fi = 1, #self.activeFrames do
+		local frame = self.activeFrames[fi]
+		local lastVisibleElement = frame
+
 		for i = 1, MAX_BUTTONS do
 			local btn = frame.spellButtons[i]
 			if i <= count then
 				btn:Show()
 				local spell = spells[i]
 				local hasSpell = (type(spell) == "string" and spell ~= "")
-				if type(spell) == "string" and spell:sub(1, 6) == "macro:" then
+				if hasSpell and spell:sub(1, 6) == "macro:" then
+					local macroIndex = ResolveMacroIndex(spell)
 					btn:SetAttribute("type1", "macro")
-					local macroIndex = spell:sub(7)
 					btn:SetAttribute("macro", macroIndex)
-					btn:SetAttribute("macrotext", GetMacroBody(tonumber(macroIndex)))
+					btn:SetAttribute("macrotext", macroIndex and GetMacroBody(macroIndex) or nil)
 				else
 					btn:SetAttribute("type1", "spell")
 					btn:SetAttribute("spell", hasSpell and spell or nil)
 				end
-				btn.icon:SetTexture((hasSpell and icons[i]) and icons[i] or "Interface/Icons/INV_Misc_QuestionMark")
-				btn.icon:SetVertexColor(hasSpell and 1 or 0.5, hasSpell and 1 or 0.5, hasSpell and 1 or 0.5)
-				
-				lastVisibleElement = btn 
+				btn.icon:SetTexture((hasSpell and icons[i]) or "Interface/Icons/INV_Misc_QuestionMark")
+				local c = hasSpell and 1 or 0.5
+				btn.icon:SetVertexColor(c, c, c)
+				btn.colorState = nil
+				lastVisibleElement = btn
 			else
 				btn:Hide()
 			end
 		end
-		
+
 		if frame.CurseBar then
 			frame.CurseBar:SetPoint("RIGHT", lastVisibleElement, "RIGHT", 4, 0)
 		end
 	end
+	self:UpdateCooldowns()
 end
 
 function Healbox:UpdateScale()
@@ -531,52 +655,94 @@ function Healbox:UpdateScale()
 	end
 end
 
+local BTN_COLORS = {
+	[1] = { 1, 0.3, 0.3 }, -- Out of range
+	[2] = { 1, 1, 1 },     -- Ready
+	[3] = { 0.5, 0.5, 1 }, -- OOM
+	[4] = { 0.3, 0.3, 0.3 }, -- Unavailable / dead
+}
+
+local function SetBtnState(btn, state)
+	if btn.colorState == state then return end
+	btn.colorState = state
+	local c = BTN_COLORS[state]
+	btn.icon:SetVertexColor(c[1], c[2], c[3])
+end
+
 function Healbox:OnUpdateTimer()
 	local count = DB.buttonCount
 	local spells = DB.spells
-	
-	-- Update spell cache if flagged by SPELL_UPDATE_COOLDOWN
+
 	if self.needsCacheUpdate then
 		self:UpdateSpellCache()
+		self:UpdateCooldowns()
 		self.needsCacheUpdate = false
 	end
-	
-	-- Удалили wipe и IsUsableSpell - таймер только читает из кэша, который обновляется событиями
-	
-	for frame in pairs(self.activeFrames) do
+
+	local doPredict = self.pendingPredictUpdate
+	if doPredict then self.pendingPredictUpdate = false end
+	local showPredict = doPredict and self.HealComm and DB.showPredictBar
+
+	for fi = 1, #self.activeFrames do
+		local frame = self.activeFrames[fi]
 		local unit = frame.TargetUnit
+
+		if showPredict then
+			if type(unit) == "string" and UnitExists(unit) then
+				local guid = UnitGUID(unit)
+				local hc = self.HealComm
+				local now4 = GetTime() + 4
+				local predictedHeal = guid and math_floor(((hc:GetHealAmount(guid, hc.CASTED_HEALS) or 0) + (hc:GetHealAmount(guid, hc.HOT_HEALS + hc.BOMB_HEALS, now4) or 0)) * (hc:GetHealModifier(guid) or 1)) or 0
+				local maxHp = UnitHealthMax(unit) or 1
+				local currentHp = UnitHealth(unit) or 0
+				if predictedHeal > 0 and currentHp < maxHp and not UnitIsDeadOrGhost(unit) then
+					frame.predictBar:SetMinMaxValues(0, maxHp)
+					frame.predictBar:SetValue(math_min(maxHp, currentHp + predictedHeal))
+					frame.predictBar:Show()
+				else
+					frame.predictBar:Hide()
+				end
+			else
+				frame.predictBar:Hide()
+			end
+		end
+
 		if type(unit) == "string" and UnitIsVisible(unit) and not UnitIsDeadOrGhost(unit) then
 			for i = 1, count do
 				local spellName = spells[i]
 				if type(spellName) == "string" and spellName ~= "" then
-					local btn = frame.spellButtons[i]
-					
-					-- Resolve macro to actual spell for range check
-					local actualSpell = self.resolvedSpells[spellName] or spellName
-					
-					-- Читаем значения из кэша
 					local isUsable = self.usableCache[spellName]
 					local notEnoughMana = self.manaCache[spellName]
-					local inRange = IsSpellInRange(actualSpell, unit)
-					
-					if (isUsable or notEnoughMana) and (inRange == 0) then
-						btn.icon:SetVertexColor(1, 0.3, 0.3)
-					elseif isUsable then
-						btn.icon:SetVertexColor(1, 1, 1)
-					elseif notEnoughMana then
-						btn.icon:SetVertexColor(0.5, 0.5, 1)
-					else
-						btn.icon:SetVertexColor(0.3, 0.3, 0.3)
-					end
+					local inRange = IsSpellInRange(self.actualSpell[spellName] or spellName, unit)
+					local state = ((isUsable or notEnoughMana) and inRange == 0 and 1)
+						or (isUsable and 2) or (notEnoughMana and 3) or 4
+					SetBtnState(frame.spellButtons[i], state)
 				end
 			end
-		else
-			-- Reset stuck buttons for dead targets
+		elseif unit then
 			for i = 1, count do
-				local btn = frame.spellButtons[i]
-				btn.icon:SetVertexColor(0.3, 0.3, 0.3)
+				if type(spells[i]) == "string" and spells[i] ~= "" then
+					SetBtnState(frame.spellButtons[i], 4)
+				end
 			end
 		end
+	end
+end
+
+local function UpdateUnitRaidIcon(frame, unit)
+	local idx = unit and GetRaidTargetIndex(unit)
+	if idx then
+		SetRaidTargetIconTexture(frame.raidIcon, idx)
+		frame.raidIcon:Show()
+	else
+		frame.raidIcon:Hide()
+	end
+end
+
+function Healbox:RAID_TARGET_UPDATE()
+	for i = 1, #self.activeFrames do
+		local frame = self.activeFrames[i]
+		if frame.TargetUnit then UpdateUnitRaidIcon(frame, frame.TargetUnit) end
 	end
 end
 
@@ -585,6 +751,7 @@ end
 function Healbox:RefreshFrameData(frame, unit)
 	if not unit then return end
 	frame.healthBar.text:SetText(UnitName(unit) or "Unknown")
+	UpdateUnitRaidIcon(frame, unit)
 	self:UpdateUnitHealth(frame, unit)
 	self:UpdateUnitMana(frame, unit)
 	self:UpdateUnitBuffs(frame, unit)
@@ -596,15 +763,16 @@ end
 function Healbox:UpdateUnitHealth(frame, unit)
 	if not UnitExists(unit) then return end
 	local maxHp = math_max(1, UnitHealthMax(unit))
+	local isOffline = not UnitIsConnected(unit)
 	local isDead = UnitIsDeadOrGhost(unit)
-	local hp = isDead and 0 or UnitHealth(unit)
+	local hp = (isOffline or isDead) and 0 or UnitHealth(unit)
 	local percent = hp / maxHp
 	
 	frame.healthBar:SetMinMaxValues(0, maxHp)
 	frame.healthBar:SetValue(hp)
-	frame.healthBar.hpText:SetText(isDead and "Dead" or math_floor(percent * 100) .. "%")
+	frame.healthBar.hpText:SetText(isOffline and "Offline" or isDead and "Dead" or math_floor(percent * 100) .. "%")
 	
-	if isDead then
+	if isOffline or isDead then
 		frame.healthBar:SetStatusBarColor(0.5, 0.5, 0.5)
 	elseif percent < 0.3 then 
 		frame.healthBar:SetStatusBarColor(1, 0, 0)
@@ -613,6 +781,8 @@ function Healbox:UpdateUnitHealth(frame, unit)
 	else 
 		frame.healthBar:SetStatusBarColor(0, 1, 0) 
 	end
+	
+	self.pendingPredictUpdate = true -- Trigger recalc on damage
 end
 
 ---@param frame any
@@ -661,78 +831,59 @@ end
 ---@param frame any
 ---@param unit string
 function Healbox:UpdateUnitDebuffs(frame, unit)
-	-- Local variables on stack (Lua 5.1 optimal - 0 GC churn)
 	local highestWeight = 10
 	local highestType
-	local hasCurse, hasDisease, hasMagic, hasPoison = false, false, false, false
+	wipe(foundDebuffs)
 
 	for i = 1, 40 do
 		local name, _, _, _, dType = UnitDebuff(unit, i, "HARMFUL")
 		if not name then break end
-		if type(dType) == "string" and dType ~= "" then
-			if dType == "Curse" then hasCurse = true
-			elseif dType == "Disease" then hasDisease = true
-			elseif dType == "Magic" then hasMagic = true
-			elseif dType == "Poison" then hasPoison = true end
-
-			local w = DEBUFF_PRIORITY[dType]
-			if w and self.canCure[dType] and w < highestWeight then
-				highestWeight = w
-				highestType = dType
+		local w = dType and DEBUFF_PRIORITY[dType]
+		if w then
+			foundDebuffs[dType] = true
+			if self.canCure[dType] and w < highestWeight then
+				highestWeight, highestType = w, dType
 			end
 		end
 	end
-	
-	-- Visual caching: update only if changed to prevent unnecessary API calls
+
 	local currentColor = frame.hasDebuffColor
-	if type(highestType) == "string" then
+	if highestType then
 		local color = DEBUFF_COLOR[highestType]
-		local r, g, b = color[1], color[2], color[3]
 		frame.hasDebuffColor = color
-		-- Only update border if color changed
-		if not currentColor or currentColor[1] ~= r or currentColor[2] ~= g or currentColor[3] ~= b then
-			frame.CurseBar:SetBackdropBorderColor(r, g, b)
+		if currentColor ~= color then
+			frame.CurseBar:SetBackdropBorderColor(color.r, color.g, color.b)
 			frame.CurseBar:Show()
 		end
-	else
+	elseif currentColor then
 		frame.hasDebuffColor = nil
 		frame.CurseBar:Hide()
 	end
-	
-	self:UpdateUnitHealth(frame, unit)
-	
+
 	local count = DB.buttonCount
 	local spells = DB.spells
-	
+
 	for i = 1, count do
 		local btn = frame.spellButtons[i]
-		local cure = CuresByName[spells[i] or ""]
-		---@type string|nil
+		local s = spells[i]
+		local cure = s and CuresByName[self.actualSpell[s] or s]
 		local btnHighlight
-
 		if cure then
-			---@type number
-			local btnWeight = 10
-			if cure.Curse and hasCurse then btnWeight = 1; btnHighlight = "Curse" end
-			if cure.Disease and hasDisease and btnWeight > 2 then btnWeight = 2; btnHighlight = "Disease" end
-			if cure.Magic and hasMagic and btnWeight > 3 then btnWeight = 3; btnHighlight = "Magic" end
-			if cure.Poison and hasPoison and btnWeight > 4 then btnWeight = 4; btnHighlight = "Poison" end
+			for j = 1, 4 do
+				local dt = PRIORITY_ORDER[j]
+				if cure[dt] and foundDebuffs[dt] then btnHighlight = dt; break end
+			end
 		end
-		
-		if type(btnHighlight) == "string" then 
-			local color = DEBUFF_COLOR[btnHighlight]
-			local r, g, b = color[1], color[2], color[3]
-			-- Visual caching for button CurseBar
+		if btnHighlight then
 			if btn.lastDebuffType ~= btnHighlight then
-				btn.CurseBar:SetBackdropBorderColor(r, g, b)
+				local color = DEBUFF_COLOR[btnHighlight]
+				btn.CurseBar:SetBackdropBorderColor(color.r, color.g, color.b)
 				btn.CurseBar:Show()
 				btn.lastDebuffType = btnHighlight
 			end
-		else 
-			if btn.lastDebuffType then
-				btn.CurseBar:Hide()
-				btn.lastDebuffType = nil
-			end
+		elseif btn.lastDebuffType then
+			btn.CurseBar:Hide()
+			btn.lastDebuffType = nil
 		end
 	end
 end
@@ -745,45 +896,36 @@ function Healbox:OnSpellButtonEnter(btn)
 	if type(spellName) == "string" and spellName ~= "" then
 		if spellName:sub(1, 6) == "macro:" then
 			-- Macro: show tooltip with macro info
-			local macroIndex = tonumber(spellName:sub(7))
-			local macroName, _, iconPath = GetMacroInfo(macroIndex)
+			local macroIndex = ResolveMacroIndex(spellName)
+			local macroName, _, iconPath = macroIndex and GetMacroInfo(macroIndex)
 			if macroName then
-				GameTooltip:SetText(macroName, 1, 1, 1)
-				if iconPath then GameTooltip:SetIcon(iconPath) end
-				
-				-- Try to get main spell from macro body
-				local macroText = GetMacroBody(macroIndex)
-				if type(macroText) == "string" then
-					-- Extract spell name from /cast line
-					local castLine = macroText:match("/cast%s+([^\n]+)")
-					if castLine then
-						-- Remove conditions in brackets, e.g. [target=mouseover, help]
-						local cleanSpell = castLine:gsub("%[.-]%s*", "")
-						-- Take only first spell if multiple (separated by semicolon)
-						cleanSpell = cleanSpell:match("^([^;]+)")
-						-- Trim whitespace
-						cleanSpell = cleanSpell:match("^%s*(.-)%s*$")
-						
-						if cleanSpell and cleanSpell ~= "" then
-							local link = GetSpellLink(cleanSpell)
-							if type(link) == "string" then
-								GameTooltip:AddLine(SPACER, 0, 0, 0) -- Spacer (reused string)
-								GameTooltip:AddLine("Main Spell: " .. link, 0.5, 0.8, 1)
-							end
-						end
-					end
+				GameTooltip:SetText(iconPath and ("|T" .. iconPath .. ":16|t " .. macroName) or macroName, 1, 1, 1)
+				local main = self.mainSpell[spellName]
+				local link = main and GetSpellLink(main)
+				if type(link) == "string" then
+					GameTooltip:AddLine(SPACER, 0, 0, 0)
+					GameTooltip:AddLine("Main Spell: " .. link, 0.5, 0.8, 1)
 				end
+			else
+				GameTooltip:SetText("|cFFFF3333Missing Macro:|r " .. spellName:sub(7), 1, 1, 1)
 			end
 		else
-			-- Regular spell
 			local link = GetSpellLink(spellName)
 			if type(link) == "string" then GameTooltip:SetHyperlink(link) end
 		end
-		
+
 		local unit = btn:GetParent().TargetUnit
-		if unit and UnitExists(unit) then 
-			GameTooltip:AddLine(SPACER, 0, 0, 0) -- Spacer (reused string)
-			GameTooltip:AddLine("Target: |cFF00FF00" .. (UnitName(unit) or ""), 1, 1, 1) 
+		if unit and UnitExists(unit) then
+			GameTooltip:AddLine(SPACER, 0, 0, 0)
+			GameTooltip:AddLine("Target: |cFF00FF00" .. (UnitName(unit) or ""), 1, 1, 1)
+			local inRange = IsSpellInRange(self.actualSpell[spellName] or spellName, unit)
+			if inRange == 0 then
+				GameTooltip:AddLine("|cFFFF3333Out of Range|r", 1, 0.3, 0.3)
+			elseif inRange == 1 then
+				GameTooltip:AddLine("|cFF33FF33InRange|r", 0.3, 1, 0.3)
+			else
+				GameTooltip:AddLine("|cFF888888Not Applicable|r", 0.5, 0.5, 0.5)
+			end
 		end
 	else
 		GameTooltip:SetText("|cFFFFFFFFNo Spell|n|cFF00FF00Drag and drop a spell or macro|nhere from your spellbook.")
@@ -791,75 +933,56 @@ function Healbox:OnSpellButtonEnter(btn)
 	GameTooltip:Show()
 end
 
+local function PickupSaved(entry)
+	if type(entry) ~= "string" or entry == "" then return end
+	if entry:sub(1, 6) == "macro:" then
+		local idx = ResolveMacroIndex(entry)
+		if idx then PickupMacro(idx) end
+	else
+		PickupSpell(entry)
+	end
+end
+
 function Healbox:OnSpellButtonReceiveDrag(btn)
 	if InCombatLockdown() then print("|cFFFF0000Healbox:|r Cannot change spells in combat."); return end
-	
+
 	local infoType, index, bookType = GetCursorInfo()
 	local saveValue, icon
-	
+
 	if infoType == "spell" and index then
 		if IsPassiveSpell(index, bookType) then print("|cFFFF0000Healbox:|r Cannot assign passive spells."); return end
 		local sName = GetSpellInfo(index, bookType)
-		if sName then 
-			saveValue, _, icon = GetSpellInfo(sName) 
-		end
+		if sName then saveValue, _, icon = GetSpellInfo(sName) end
 	elseif infoType == "macro" and index then
-		saveValue = "macro:" .. tostring(index)
+		local mName, _, iconPath = GetMacroInfo(index)
+		saveValue = "macro:" .. (mName or tostring(index))
 		local spellName = GetMacroSpell(index)
-		if spellName then 
-			_, _, icon = GetSpellInfo(spellName)
-		else 
-			-- Fallback: get icon from macro itself
-			local _, _, iconPath = GetMacroInfo(index)
-			icon = iconPath
-		end
-	else 
-		return 
+		if spellName then _, _, icon = GetSpellInfo(spellName) else icon = iconPath end
+	else
+		return
 	end
 
-	local spells = DB.spells
-	local icons = DB.icons
-	local oldSpell = spells[btn.index]
-	
-	-- Save the new spell/macro
-	spells[btn.index] = saveValue
-	icons[btn.index] = icon
+	local oldSpell = DB.spells[btn.index]
+	DB.spells[btn.index] = saveValue
+	DB.icons[btn.index] = icon
 	self:UpdateSpells()
 	ClearCursor()
-	
-	-- Return old spell/macro to cursor if Shift is held
-	if IsShiftKeyDown() and oldSpell then 
-		if type(oldSpell) == "string" and oldSpell:sub(1, 6) == "macro:" then
-			PickupMacro(tonumber(oldSpell:sub(7)))
-		elseif type(oldSpell) == "string" then
-			PickupSpell(oldSpell)
-		end
-	end
+
+	if IsShiftKeyDown() then PickupSaved(oldSpell) end
 end
 
 function Healbox:OnSpellButtonDragStart(btn)
-	if InCombatLockdown() then return end
-	if not IsShiftKeyDown() then return end
-	
-	local spells = DB.spells
-	local icons = DB.icons
-	local spellName = spells[btn.index]
-	
+	if InCombatLockdown() or not IsShiftKeyDown() then return end
+
+	local spellName = DB.spells[btn.index]
 	if type(spellName) == "string" and spellName ~= "" then
-		spells[btn.index] = nil
-		icons[btn.index] = nil
+		DB.spells[btn.index] = nil
+		DB.icons[btn.index] = nil
 		self:UpdateSpells()
-		
-		-- Pickup correct type (spell or macro)
-		if type(spellName) == "string" and spellName:sub(1, 6) == "macro:" then
-			PickupMacro(tonumber(spellName:sub(7)))
-		else
-			PickupSpell(spellName)
-		end
+		PickupSaved(spellName)
 	end
 end
 
--- OnUpdate timer (moved before OnFrameShow to fix scope bug)
 local updateTimer = 0
 local function OnUpdateTimerTick(_, elapsed)
 	updateTimer = updateTimer + elapsed
@@ -869,66 +992,39 @@ local function OnUpdateTimerTick(_, elapsed)
 	end
 end
 
----@param frame any
-function Healbox:OnFrameShow(frame)
-	local unit = frame:GetAttribute("unit")
-	if type(unit) == "string" then
+local function SetFrameUnit(self, frame, unit)
+	local old = frame.TargetUnit
+	if type(old) == "string" and self.unitFrames[old] then
+		self.unitFrames[old][frame] = nil
+		if not next(self.unitFrames[old]) then self.unitFrames[old] = nil end
+	end
+	if type(unit) == "string" and frame:IsShown() then
 		frame.TargetUnit = unit
 		self.unitFrames[unit] = self.unitFrames[unit] or {}
 		self.unitFrames[unit][frame] = true
 		self:RefreshFrameData(frame, unit)
+	else
+		frame.TargetUnit = nil
 	end
+	EventFrame:SetScript("OnUpdate", next(self.unitFrames) and OnUpdateTimerTick or nil)
+end
+
+---@param frame any
+function Healbox:OnFrameShow(frame)
+	SetFrameUnit(self, frame, frame:GetAttribute("unit"))
 	self:UpdateButtons()
-	
-	-- Wake up OnUpdate timer if it was sleeping
-	if next(self.activeFrames) then
-		EventFrame:SetScript("OnUpdate", OnUpdateTimerTick)
-	end
 end
 
 ---@param frame any
 function Healbox:OnFrameHide(frame)
-	local unit = frame.TargetUnit
-	if type(unit) == "string" and self.unitFrames[unit] then
-		self.unitFrames[unit][frame] = nil
-		if not next(self.unitFrames[unit]) then
-			self.unitFrames[unit] = nil
-		end
-	end
-	frame.TargetUnit = nil
-	
-	-- Sleep if no frames remain
-	if not next(self.activeFrames) then
-		EventFrame:SetScript("OnUpdate", nil)
-	end
+	SetFrameUnit(self, frame, nil)
 end
 
 ---@param frame any
 ---@param name string
 ---@param value any
 function Healbox:OnFrameAttributeChanged(frame, name, value)
-	if name == "unit" then
-		local currentUnit = frame.TargetUnit
-		if type(currentUnit) == "string" and self.unitFrames[currentUnit] then
-			self.unitFrames[currentUnit][frame] = nil
-			if not next(self.unitFrames[currentUnit]) then
-				self.unitFrames[currentUnit] = nil
-			end
-		end
-		if type(value) == "string" then
-			frame.TargetUnit = value
-			self.unitFrames[value] = self.unitFrames[value] or {}
-			self.unitFrames[value][frame] = true
-			self:RefreshFrameData(frame, value)
-		else
-			frame.TargetUnit = nil
-		end
-	end
-	
-	-- Sleep if no frames remain
-	if not next(self.activeFrames) then
-		EventFrame:SetScript("OnUpdate", nil)
-	end
+	if name == "unit" then SetFrameUnit(self, frame, value) end
 end
 
 EventFrame:RegisterEvent("ADDON_LOADED")
@@ -942,8 +1038,13 @@ end
 local EventHandlers = {
 	UNIT_HEALTH = function(unit) Healbox:OnUnitEvent("UNIT_HEALTH", unit) end,
 	UNIT_MAXHEALTH = function(unit) Healbox:OnUnitEvent("UNIT_MAXHEALTH", unit) end,
+	UNIT_CONNECTION = function(unit) Healbox:OnUnitEvent("UNIT_HEALTH", unit) end,
+	UNIT_NAME_UPDATE = function(unit) Healbox:OnUnitEvent("UNIT_NAME_UPDATE", unit) end,
 	UNIT_AURA = function(unit) Healbox:OnUnitEvent("UNIT_AURA", unit) end,
-	PARTY_MEMBERS_CHANGED = function() Healbox:UpdateRoster() end,
+	PARTY_MEMBERS_CHANGED = function() Healbox:RefreshHeader() end,
+	RAID_ROSTER_UPDATE = function() Healbox:RefreshHeader() end,
+	PLAYER_ENTERING_WORLD = function() Healbox:RefreshHeader() end,
+	ZONE_CHANGED_NEW_AREA = function() Healbox:RefreshHeader() end,
 	SPELL_UPDATE_COOLDOWN = function() Healbox:SPELL_UPDATE_COOLDOWN() end,
 	SPELL_UPDATE_USABLE = function() Healbox:SPELL_UPDATE_USABLE() end,
 }

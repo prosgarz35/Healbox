@@ -1,3 +1,43 @@
-# Healbox
-Project Ascension
+# Healbox v3.5
 
+Lightweight, single-file 5-player party healing addon for **World of Warcraft 3.3.5a (`30300`)**.
+
+## Features
+
+- **5-player party frames** (`SecureGroupHeaderTemplate`) with solo, party, and pre-allocated combat-safe unit buttons (`startingIndex = -4`).
+- **Auto-refresh** on roster changes, zone changes, and login (`PARTY_MEMBERS_CHANGED`, `RAID_ROSTER_UPDATE`, `PLAYER_ENTERING_WORLD`, `ZONE_CHANGED_NEW_AREA`, deferred safely during combat until `PLAYER_REGEN_ENABLED`).
+- **Click-to-target** on unit health bars (`type1 = "target"`), plus **raid target icons** (`14×14`, centered, updates on `RAID_TARGET_UPDATE`).
+- **Health & power bars** with color thresholds (green / yellow / red), percentage display, `Dead` / `Offline` states (`UNIT_CONNECTION`), and `UNIT_NAME_UPDATE` support.
+- **Incoming heal prediction** via bundled `LibHealComm-4.0`:
+  - Shows active direct & channeled casts with no time cutoff (`CASTED_HEALS`).
+  - Shows HoT and bomb heals within a 4-second window (`HOT_HEALS + BOMB_HEALS`).
+  - Applies healing-received modifiers (`GetHealModifier`) for Mortal Strike, Wound Poison, Guardian Spirit, etc.
+  - Handles `HealStarted`, `HealUpdated`, `HealDelayed`, `HealStopped`, `ModifierChanged`, and `GUIDDisappeared`.
+- **Up to 15 drag-and-drop spell & macro buttons** per party member:
+  - Supports spells and macros (saved by name with `GetMacroIndexByName` lookup so re-sorting macros does not break buttons; safe tooltip fallback for deleted macros).
+  - Inline macro tooltip icons (`|T...|t`), main spell link, target name, and live range indicator.
+  - Cooldown spirals (`CooldownFrameTemplate`), button highlight/pushed textures, and cached range/mana/usability vertex coloring.
+  - Hold **Shift** to drag off or swap an existing spell/macro back onto your cursor.
+- **Curable debuff highlighting** on both the party bar border and the matching dispel button (supports Curse, Disease, Magic, Poison, including custom dispel `520869`).
+- **Player buff tracking**: up to 4 active buffs cast by you that match assigned spells, with stack count and reverse cooldown spirals.
+- **Per-character settings** (`SavedVariablesPerCharacter: HealboxDB`): button count (`1–15`), frame scale (`0.5–2.0`), predicted heal toggle, and saved anchor position.
+- **Low overhead**: flat spell caches, cached `SetVertexColor` state, `OnUpdate` timer (0.15s) sleeps automatically when no unit frames are visible.
+
+## Installation
+
+1. Copy the `Healbox` folder (including `Libs\`) into:
+   `World of Warcraft 3.3.5a\Interface\AddOns\Healbox`
+2. Restart the game client and enable **Healbox v3.5** in the AddOns menu.
+
+## Usage
+
+- **Move frame**: drag the `Party` header bar (outside combat).
+- **Assign spells / macros**: drag from your Spellbook or Macro UI onto any slot button (outside combat).
+- **Swap / remove**: hold **Shift** while dropping a new spell or dragging a slot out.
+- **Settings**: `/healbox`, `/hb`, or **Esc → Interface → AddOns → Healbox**.
+
+## Bundled Libraries
+
+- `LibStub`
+- `CallbackHandler-1.0`
+- `LibHealComm-4.0` (with `ChatThrottleLib`)
