@@ -46,3 +46,7 @@ Copy `Healbox` into `Interface\AddOns\`.
 - `LibStub`
 - `CallbackHandler-1.0`
 - `LibHealComm-4.0` (with `ChatThrottleLib`)
+
+## License
+
+MIT © [prosgarz35](LICENSE) — attribution required. Bundled libraries keep their own licenses.
