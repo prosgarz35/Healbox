@@ -21,7 +21,7 @@ Lightweight, single-file 5-player party healing addon for **World of Warcraft 3.
   - Applies healing-received modifiers (`GetHealModifier`) for Mortal Strike, Wound Poison, Guardian Spirit, etc.
   - Handles `HealStarted`, `HealUpdated`, `HealDelayed`, `HealStopped`, `ModifierChanged`, and `GUIDDisappeared`.
 - **Up to 15 drag-and-drop spell & macro buttons** per party member:
-  - Supports spells and macros (saved by name with `GetMacroIndexByName` lookup so re-sorting macros does not break buttons; safe tooltip fallback for deleted macros).
+  - Supports spells and macros (saved by name with `GetMacroIndexByName` lookup so re-sorting macros does not break buttons; safe tooltip fallback for deleted macros; in 3.3.5a macros must specify their own target, e.g. `[@mouseover]`, and indicators rely on `GetMacroSpell`).
   - Inline macro tooltip icons (`|T...|t`), main spell link, target name, and live range indicator.
   - Cooldown spirals (`CooldownFrameTemplate`), button highlight/pushed textures, and cached range/mana/usability vertex coloring.
   - Hold **Shift** to drag off or swap an existing spell/macro back onto your cursor.

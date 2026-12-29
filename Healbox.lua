@@ -113,7 +113,7 @@ local SPELL_LIST = {
 	{ 528, { Disease = true } },
 	{ 527, { Magic = true } },
 	{ 32375, { Magic = true } },
-	{ 526, { Poison = true, Disease = true } },
+	{ 526, { Poison = true, Disease = true } }, -- Cure Toxins (3.1.0+)
 	{ 51886, { Poison = true, Disease = true, Curse = true } },
 	{ 1152, { Poison = true, Disease = true } },
 	{ 4987, { Poison = true, Disease = true, Magic = true } },
@@ -313,7 +313,7 @@ function Healbox:CreatePartyHeader()
 		y = tonumber(pos.y) or y
 	end
 
-	container:SetPoint(p, UIParent, rp, x, y) -- SetClampedToScreen keeps frame on screen
+	container:SetPoint(p, UIParent, rp, x, y) -- SetClampedToScreen keeps Party handle on screen
 	header:SetAttribute("startingIndex", -4)
 	header:Show()
 	header:SetAttribute("startingIndex", 1)
