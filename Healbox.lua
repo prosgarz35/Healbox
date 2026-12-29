@@ -628,17 +628,19 @@ function Healbox:UpdateButtons()
 				btn:Show()
 				local spell = spells[i]
 				local hasSpell = (type(spell) == "string" and spell ~= "")
+				local validIcon = hasSpell and type(icons[i]) == "string" and icons[i]
 				if hasSpell and spell:sub(1, 6) == "macro:" then
 					local macroIndex = ResolveMacroIndex(spell)
 					-- 3.3.5a does not inject frame unit into macro body; macro handles its own target
 					btn:SetAttribute("type1", "macro")
 					btn:SetAttribute("macro", macroIndex)
 					btn:SetAttribute("macrotext", macroIndex and GetMacroBody(macroIndex) or nil)
+					if not macroIndex then validIcon = nil end -- show placeholder icon when macro is missing/renamed
 				else
 					btn:SetAttribute("type1", "spell")
 					btn:SetAttribute("spell", hasSpell and spell or nil)
 				end
-				btn.icon:SetTexture((hasSpell and type(icons[i]) == "string" and icons[i]) or "Interface/Icons/INV_Misc_QuestionMark")
+				btn.icon:SetTexture(validIcon or "Interface/Icons/INV_Misc_QuestionMark")
 				local c = hasSpell and 1 or 0.5
 				btn.icon:SetVertexColor(c, c, c)
 				btn.colorState = nil
