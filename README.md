@@ -43,9 +43,9 @@ Copy `Healbox` into `Interface\AddOns\`.
 
 ## Bundled Libraries
 
-- `LibStub`
-- `CallbackHandler-1.0`
-- `LibHealComm-4.0` (with `ChatThrottleLib`)
+- `LibStub` (r2)
+- `CallbackHandler-1.0` (r6)
+- `LibHealComm-4.0` (r66) with `ChatThrottleLib` (v21)
 
 ## License
 
