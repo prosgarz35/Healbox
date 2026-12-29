@@ -102,12 +102,9 @@ local unitPowerEvents = {
 ---@type table<string, table<string, boolean>|nil>
 local CuresByName = {}
 
---- NOTE: SPELL_LIST contains hardcoded dispel spells for performance.
--- To add custom dispels ( quest items, racial abilities, trinkets ),
--- add them here or use the in-game options if implemented in future versions.
 ---@type { [1]: number, [2]: table<string, boolean> }[]
 local SPELL_LIST = {
-	{ 2782, { Curse = true, Magic = true } },
+	{ 2782, { Curse = true } },
 	{ 2893, { Poison = true } },
 	{ 8946, { Poison = true } },
 	{ 552, { Disease = true } },
@@ -116,12 +113,9 @@ local SPELL_LIST = {
 	{ 32375, { Magic = true } },
 	{ 526, { Poison = true, Disease = true } },
 	{ 51886, { Poison = true, Disease = true, Curse = true } },
-	{ 523, { Poison = true } },
-	{ 8170, { Disease = true } },
 	{ 1152, { Poison = true, Disease = true } },
 	{ 4987, { Poison = true, Disease = true, Magic = true } },
-	{ 475, { Curse = true } },
-	{ 520869, { Poison = true, Disease = true } }
+	{ 475, { Curse = true } }
 }
 
 local PRIORITY_ORDER = { "Curse", "Disease", "Magic", "Poison" }
@@ -367,8 +361,6 @@ function Healbox:CreateOptionsUI()
 		Healbox:UpdatePredictBarVisibility()
 	end)
 	
-	-- Ensure default value is respected safely
-	if DB.showPredictBar == nil then DB.showPredictBar = true end
 	predictBarToggle:SetChecked(DB.showPredictBar)
 
 	InterfaceOptions_AddCategory(panel)
@@ -922,7 +914,7 @@ function Healbox:OnSpellButtonEnter(btn)
 			if inRange == 0 then
 				GameTooltip:AddLine("|cFFFF3333Out of Range|r", 1, 0.3, 0.3)
 			elseif inRange == 1 then
-				GameTooltip:AddLine("|cFF33FF33InRange|r", 0.3, 1, 0.3)
+				GameTooltip:AddLine("|cFF33FF33In Range|r", 0.3, 1, 0.3)
 			else
 				GameTooltip:AddLine("|cFF888888Not Applicable|r", 0.5, 0.5, 0.5)
 			end
@@ -1012,7 +1004,6 @@ end
 ---@param frame any
 function Healbox:OnFrameShow(frame)
 	SetFrameUnit(self, frame, frame:GetAttribute("unit"))
-	self:UpdateButtons()
 end
 
 ---@param frame any
@@ -1045,8 +1036,6 @@ local EventHandlers = {
 	RAID_ROSTER_UPDATE = function() Healbox:RefreshHeader() end,
 	PLAYER_ENTERING_WORLD = function() Healbox:RefreshHeader() end,
 	ZONE_CHANGED_NEW_AREA = function() Healbox:RefreshHeader() end,
-	SPELL_UPDATE_COOLDOWN = function() Healbox:SPELL_UPDATE_COOLDOWN() end,
-	SPELL_UPDATE_USABLE = function() Healbox:SPELL_UPDATE_USABLE() end,
 }
 
 for ev in pairs(unitPowerEvents) do

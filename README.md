@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-# Healbox v1.0
+# Healbox
 
 Lightweight, single-file 5-player party healing addon for **World of Warcraft 3.3.5a (`30300`)**.
 
@@ -25,7 +25,7 @@ Lightweight, single-file 5-player party healing addon for **World of Warcraft 3.
   - Inline macro tooltip icons (`|T...|t`), main spell link, target name, and live range indicator.
   - Cooldown spirals (`CooldownFrameTemplate`), button highlight/pushed textures, and cached range/mana/usability vertex coloring.
   - Hold **Shift** to drag off or swap an existing spell/macro back onto your cursor.
-- **Curable debuff highlighting** on both the party bar border and the matching dispel button (supports Curse, Disease, Magic, Poison, including custom dispel `520869`).
+- **Curable debuff highlighting** on both the party bar border and the matching dispel button (Curse, Disease, Magic, Poison).
 - **Player buff tracking**: up to 4 active buffs cast by you that match assigned spells, with stack count and reverse cooldown spirals.
 - **Per-character settings** (`SavedVariablesPerCharacter: HealboxDB`): button count (`1–15`), frame scale (`0.5–2.0`), predicted heal toggle, and saved anchor position.
 - **Low overhead**: flat spell caches, cached `SetVertexColor` state, `OnUpdate` timer (0.15s) sleeps automatically when no unit frames are visible.

@@ -1,5 +1,5 @@
 ## Interface: 30300
-## Title: Healbox v1.0
+## Title: Healbox
 ## Notes: Performance-optimized party frame addon for WotLK 3.3.5a with LibHealComm-4.0 support
 ## Author: prosgarz35
 ## Version: 1.0
