@@ -398,6 +398,7 @@ function Healbox:ADDON_LOADED(name)
 	DB = savedDB
 	DB.buttonCount = math_min(MAX_BUTTONS, math_max(1, math_floor((tonumber(DB.buttonCount) or 5) + 0.5)))
 	DB.scale = math_min(2.0, math_max(0.5, tonumber(DB.scale) or 1.0))
+	if type(DB.showPredictBar) ~= "boolean" then DB.showPredictBar = true end
 	_G.HealboxDB = DB
 
 	self:CreateOptionsUI()
@@ -722,7 +723,7 @@ function Healbox:OnUpdateTimer()
 				if type(spellName) == "string" and spellName ~= "" then
 					local isUsable = self.usableCache[spellName]
 					local notEnoughMana = self.manaCache[spellName]
-					local inRange = IsSpellInRange(self.actualSpell[spellName] or spellName, unit)
+					local inRange = IsSpellInRange(self.actualSpell[spellName] or spellName, unit) -- checks frame unit, even if macro targets elsewhere
 					local state = ((isUsable or notEnoughMana) and inRange == 0 and 1)
 						or (isUsable and 2) or (notEnoughMana and 3) or 4
 					SetBtnState(frame.spellButtons[i], state)
