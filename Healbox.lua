@@ -65,6 +65,7 @@ local GetMacroSpell = _G.GetMacroSpell
 local GetMacroIndexByName = _G.GetMacroIndexByName
 
 local function ResolveMacroIndex(spell)
+	-- 3.3.5a has no macro GUID; saved by name to survive reordering (re-drag if renamed)
 	local idx = GetMacroIndexByName(spell:sub(7))
 	return (idx and idx > 0) and idx or nil
 end
@@ -102,7 +103,7 @@ local unitPowerEvents = {
 ---@type table<string, table<string, boolean>|nil>
 local CuresByName = {}
 
--- 3.3.5a has no API returning dispel type per spell; localized via GetSpellInfo
+-- 3.3.5a has no API returning dispel type per spell; standard WotLK only, localized via GetSpellInfo
 ---@type { [1]: number, [2]: table<string, boolean> }[]
 local SPELL_LIST = {
 	{ 2782, { Curse = true } },
@@ -302,16 +303,17 @@ function Healbox:CreatePartyHeader()
 	header:SetAttribute("maxColumns", 1)
 	header:SetAttribute("unitsPerColumn", 5)
 
+	local validPoints = { TOPLEFT = 1, TOP = 1, TOPRIGHT = 1, LEFT = 1, CENTER = 1, RIGHT = 1, BOTTOMLEFT = 1, BOTTOM = 1, BOTTOMRIGHT = 1 }
 	local pos = DB.positions["Party"]
 	local p, rp, x, y = "TOPLEFT", "TOPLEFT", 100, -200
 	if type(pos) == "table" then
-		p = type(pos.point) == "string" and pos.point or p
-		rp = type(pos.relativePoint) == "string" and pos.relativePoint or rp
+		p = validPoints[pos.point] and pos.point or p
+		rp = validPoints[pos.relativePoint] and pos.relativePoint or rp
 		x = tonumber(pos.x) or x
 		y = tonumber(pos.y) or y
 	end
 
-	container:SetPoint(p, UIParent, rp, x, y)
+	container:SetPoint(p, UIParent, rp, x, y) -- SetClampedToScreen keeps frame on screen
 	header:SetAttribute("startingIndex", -4)
 	header:Show()
 	header:SetAttribute("startingIndex", 1)
@@ -523,6 +525,7 @@ function Healbox:UpdateSpells()
 			local actualSpell = spellName
 			local mIndex
 			if spellName:sub(1, 6) == "macro:" then
+				-- shortcut: uses GetMacroSpell + first /cast for indicators/tooltip; no custom condition parser
 				mIndex = ResolveMacroIndex(spellName)
 				actualSpell = (mIndex and GetMacroSpell(mIndex)) or spellName
 				local macroText = mIndex and GetMacroBody(mIndex)
