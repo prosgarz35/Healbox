@@ -41,6 +41,14 @@ Copy `Healbox` into `Interface\AddOns\`.
 - **Swap / remove**: hold **Shift** while dropping a new spell or dragging a slot out.
 - **Settings**: `/healbox`, `/hb`, or **Esc → Interface → AddOns → Healbox**.
 
+## Known Limitations (WotLK 3.3.5a)
+
+- **Macros & targets**: `SecureActionButtonTemplate` (`type1 = "macro"`) does not inject the party frame's unit into macro text; macros must specify their own target (e.g. `[@mouseover]`), while tooltips and range checks always evaluate against the frame's unit.
+- **Macro indicators**: usability, range, cooldown, buff, and dispel indicators rely on `GetMacroSpell` and the first `/cast` line (no custom condition/`/castsequence` parser).
+- **Macro names**: 3.3.5a has no stable macro GUID; macros are saved by name (re-drag if renamed; missing macros show `?`).
+- **Frame clamping**: `SetClampedToScreen` clamps the `Party` drag handle (`120×16`); wide button rows (up to 15 buttons / scale `2.0`) can extend past the screen edge if dragged right against it.
+- **Combat lockdown**: changes to `ButtonCount` and `Scale` apply to protected frames once combat ends (`PLAYER_REGEN_ENABLED`).
+
 ## Bundled Libraries
 
 - `LibStub` (r2)

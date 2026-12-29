@@ -21,6 +21,7 @@ local Healbox = {
 	mainSpell = {},
 	pendingButtonUpdate = false,
 	pendingRosterUpdate = false,
+	pendingScaleUpdate = false,
 	pendingPredictUpdate = false,
 }
 
@@ -353,6 +354,7 @@ function Healbox:CreateOptionsUI()
 		return slider
 	end
 
+	-- In combat, UpdateButtons defers secure button show/hide until PLAYER_REGEN_ENABLED
 	CreateSlider("ButtonCount", "Number of Buttons", 1, MAX_BUTTONS, 1, -60, "%.0f", "buttonCount", function() Healbox:UpdateSpells() end)
 	CreateSlider("Scale", "Scale", 0.5, 2.0, 0.05, -110, "%.2f", "scale", function() Healbox:UpdateScale() end)
 	
@@ -501,6 +503,10 @@ function Healbox:PLAYER_REGEN_ENABLED()
 	end
 	if self.pendingRosterUpdate then
 		self:RefreshHeader()
+	end
+	if self.pendingScaleUpdate then
+		self.pendingScaleUpdate = false
+		self:UpdateScale()
 	end
 end
 
@@ -659,6 +665,8 @@ function Healbox:UpdateButtons()
 end
 
 function Healbox:UpdateScale()
+	-- Deferred in combat because partyContainer parents a protected SecureGroupHeader
+	if InCombatLockdown() then self.pendingScaleUpdate = true; return end
 	if self.partyContainer then
 		self.partyContainer:SetScale(DB.scale)
 	end
@@ -800,7 +808,7 @@ end
 function Healbox:UpdateUnitMana(frame, unit)
 	if not UnitExists(unit) then return end
 	frame.manaBar:SetMinMaxValues(0, math_max(1, UnitPowerMax(unit)))
-	frame.manaBar:SetValue(UnitIsDeadOrGhost(unit) and 0 or UnitPower(unit))
+	frame.manaBar:SetValue((not UnitIsConnected(unit) or UnitIsDeadOrGhost(unit)) and 0 or UnitPower(unit))
 	
 	local pType, pToken = UnitPowerType(unit)
 	-- Use PowerBarColor from global cache (Healium pattern)
@@ -1047,7 +1055,7 @@ end
 local EventHandlers = {
 	UNIT_HEALTH = function(unit) Healbox:OnUnitEvent("UNIT_HEALTH", unit) end,
 	UNIT_MAXHEALTH = function(unit) Healbox:OnUnitEvent("UNIT_MAXHEALTH", unit) end,
-	UNIT_CONNECTION = function(unit) Healbox:OnUnitEvent("UNIT_HEALTH", unit) end,
+	UNIT_CONNECTION = function(unit) Healbox:OnUnitEvent("UNIT_HEALTH", unit); Healbox:OnUnitEvent("UNIT_POWER", unit) end,
 	UNIT_NAME_UPDATE = function(unit) Healbox:OnUnitEvent("UNIT_NAME_UPDATE", unit) end,
 	UNIT_AURA = function(unit) Healbox:OnUnitEvent("UNIT_AURA", unit) end,
 	PARTY_MEMBERS_CHANGED = function() Healbox:RefreshHeader() end,
