@@ -48,6 +48,7 @@ Copy `Healbox` into `Interface\AddOns\`.
 - **Macro names**: 3.3.5a has no stable macro GUID; macros are saved by name (re-drag if renamed; missing macros show `?`).
 - **Frame clamping**: `SetClampedToScreen` clamps the `Party` drag handle (`120×16`); wide button rows (up to 15 buttons / scale `2.0`) can extend past the screen edge if dragged right against it.
 - **Combat lockdown**: changes to `ButtonCount` and `Scale` apply to protected frames once combat ends (`PLAYER_REGEN_ENABLED`).
+- **Heal prediction**: `LibHealComm-4.0` always shows your own casts/HoTs; incoming casts from other healers require them to also have `LibHealComm-4.0`.
 
 ## Bundled Libraries
 

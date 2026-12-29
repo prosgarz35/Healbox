@@ -22,7 +22,6 @@ local Healbox = {
 	pendingButtonUpdate = false,
 	pendingRosterUpdate = false,
 	pendingScaleUpdate = false,
-	pendingPredictUpdate = false,
 }
 
 local MAX_BUTTONS = 15
@@ -227,7 +226,9 @@ local function InitialConfigFunction(self)
 	self:SetAttribute("type1", "target")
 	self:RegisterForClicks("AnyUp")
 
+	self.predictBar = CreatePredictBar(self)
 	self.healthBar = CreateBar(self, "HealthBar", 24, {0, 1, 0})
+	self.healthBar:SetFrameLevel(self.predictBar:GetFrameLevel() + 1) -- healthBar renders above predictBar
 	self.healthBar.text:SetPoint("LEFT", 6, 0)
 	self.healthBar.text:SetJustifyH("LEFT")
 	
@@ -239,11 +240,6 @@ local function InitialConfigFunction(self)
 	self.raidIcon:SetPoint("CENTER")
 	self.raidIcon:SetTexture("Interface/TargetingFrame/UI-RaidTargetingIcons")
 	self.raidIcon:Hide()
-	
-	self.predictBar = CreatePredictBar(self)
-	
-	-- healthBar must render above predictBar
-	self.healthBar:SetFrameLevel(self.predictBar:GetFrameLevel() + 1)
 	
 	self.manaBar = CreateBar(self, "ManaBar", 4, {0, 0, 1}, self.healthBar)
 	
@@ -366,7 +362,7 @@ function Healbox:CreateOptionsUI()
 	-- CheckButtons in WotLK use OnClick, and GetChecked() returns 1/nil
 	predictBarToggle:SetScript("OnClick", function(self)
 		DB.showPredictBar = (self:GetChecked() and true or false)
-		Healbox:UpdatePredictBarVisibility()
+		Healbox:UpdatePredictBars()
 	end)
 	
 	predictBarToggle:SetChecked(DB.showPredictBar)
@@ -374,17 +370,29 @@ function Healbox:CreateOptionsUI()
 	InterfaceOptions_AddCategory(panel)
 end
 
-function Healbox:UpdatePredictBarVisibility()
-	self.pendingPredictUpdate = true
-	if not DB.showPredictBar then
-		for i = 1, #self.activeFrames do
-			self.activeFrames[i].predictBar:Hide()
+function Healbox:UpdatePredictBars()
+	local hc = DB.showPredictBar and self.HealComm
+	local now4 = hc and (GetTime() + 4)
+	for fi = 1, #self.activeFrames do
+		local frame = self.activeFrames[fi]
+		local unit = hc and frame.TargetUnit
+		if type(unit) == "string" and UnitExists(unit) and UnitIsConnected(unit) and not UnitIsDeadOrGhost(unit) then
+			local guid = UnitGUID(unit)
+			-- No cutoff for casts so slow heals show immediately; 4s window for HoTs/bombs
+			local predictedHeal = guid and math_floor(((hc:GetHealAmount(guid, hc.CASTED_HEALS) or 0) + (hc:GetHealAmount(guid, hc.HOT_HEALS + hc.BOMB_HEALS, now4) or 0)) * (hc:GetHealModifier(guid) or 1)) or 0
+			local maxHp = UnitHealthMax(unit) or 1
+			local currentHp = UnitHealth(unit) or 0
+			if predictedHeal > 0 and currentHp < maxHp then
+				frame.predictBar:SetMinMaxValues(0, maxHp)
+				frame.predictBar:SetValue(math_min(maxHp, currentHp + predictedHeal))
+				frame.predictBar:Show()
+			else
+				frame.predictBar:Hide()
+			end
+		else
+			frame.predictBar:Hide()
 		end
 	end
-end
-
-function Healbox:TriggerPredictUpdate()
-	self.pendingPredictUpdate = true
 end
 
 function Healbox:ADDON_LOADED(name)
@@ -454,12 +462,12 @@ function Healbox:PLAYER_LOGIN()
 	local HealComm = (LibStub and LibStub:GetLibrary("LibHealComm-4.0", true)) or _G.LibHealComm
 	if HealComm then
 		self.HealComm = HealComm
-		HealComm.RegisterCallback(self, "HealComm_HealStarted", "TriggerPredictUpdate")
-		HealComm.RegisterCallback(self, "HealComm_HealUpdated", "TriggerPredictUpdate")
-		HealComm.RegisterCallback(self, "HealComm_HealDelayed", "TriggerPredictUpdate")
-		HealComm.RegisterCallback(self, "HealComm_HealStopped", "TriggerPredictUpdate")
-		HealComm.RegisterCallback(self, "HealComm_ModifierChanged", "TriggerPredictUpdate")
-		HealComm.RegisterCallback(self, "HealComm_GUIDDisappeared", "TriggerPredictUpdate")
+		HealComm.RegisterCallback(self, "HealComm_HealStarted", "UpdatePredictBars")
+		HealComm.RegisterCallback(self, "HealComm_HealUpdated", "UpdatePredictBars")
+		HealComm.RegisterCallback(self, "HealComm_HealDelayed", "UpdatePredictBars")
+		HealComm.RegisterCallback(self, "HealComm_HealStopped", "UpdatePredictBars")
+		HealComm.RegisterCallback(self, "HealComm_ModifierChanged", "UpdatePredictBars")
+		HealComm.RegisterCallback(self, "HealComm_GUIDDisappeared", "UpdatePredictBars")
 	end
 end
 
@@ -696,34 +704,11 @@ function Healbox:OnUpdateTimer()
 		self.needsCacheUpdate = false
 	end
 
-	local doPredict = self.pendingPredictUpdate
-	if doPredict then self.pendingPredictUpdate = false end
-	local showPredict = doPredict and self.HealComm and DB.showPredictBar
+	self:UpdatePredictBars()
 
 	for fi = 1, #self.activeFrames do
 		local frame = self.activeFrames[fi]
 		local unit = frame.TargetUnit
-
-		if showPredict then
-			if type(unit) == "string" and UnitExists(unit) then
-				local guid = UnitGUID(unit)
-				local hc = self.HealComm
-				local now4 = GetTime() + 4
-				-- No cutoff for casts so slow heals show immediately; 4s window for HoTs/bombs
-				local predictedHeal = guid and math_floor(((hc:GetHealAmount(guid, hc.CASTED_HEALS) or 0) + (hc:GetHealAmount(guid, hc.HOT_HEALS + hc.BOMB_HEALS, now4) or 0)) * (hc:GetHealModifier(guid) or 1)) or 0
-				local maxHp = UnitHealthMax(unit) or 1
-				local currentHp = UnitHealth(unit) or 0
-				if predictedHeal > 0 and currentHp < maxHp and not UnitIsDeadOrGhost(unit) then
-					frame.predictBar:SetMinMaxValues(0, maxHp)
-					frame.predictBar:SetValue(math_min(maxHp, currentHp + predictedHeal))
-					frame.predictBar:Show()
-				else
-					frame.predictBar:Hide()
-				end
-			else
-				frame.predictBar:Hide()
-			end
-		end
 
 		if type(unit) == "string" and UnitIsVisible(unit) and not UnitIsDeadOrGhost(unit) then
 			for i = 1, count do
@@ -799,8 +784,6 @@ function Healbox:UpdateUnitHealth(frame, unit)
 	else 
 		frame.healthBar:SetStatusBarColor(0, 1, 0) 
 	end
-	
-	self.pendingPredictUpdate = true -- Trigger recalc on damage
 end
 
 ---@param frame any
@@ -1023,12 +1006,14 @@ local function SetFrameUnit(self, frame, unit)
 		self:RefreshFrameData(frame, unit)
 	else
 		frame.TargetUnit = nil
+		frame.predictBar:Hide()
 	end
 	EventFrame:SetScript("OnUpdate", next(self.unitFrames) and OnUpdateTimerTick or nil)
 end
 
 ---@param frame any
 function Healbox:OnFrameShow(frame)
+	frame.healthBar:SetFrameLevel(frame.predictBar:GetFrameLevel() + 1) -- re-enforce z-order after header Hide/Show
 	SetFrameUnit(self, frame, frame:GetAttribute("unit"))
 end
 
