@@ -644,7 +644,6 @@ function Healbox:UpdateButtons()
 				-- 3.3.5a does not inject frame unit into macro body; macro handles its own target
 				btn:SetAttribute("type1", "macro")
 				btn:SetAttribute("macro", macroIndex)
-				btn:SetAttribute("macrotext", macroIndex and GetMacroBody(macroIndex) or nil)
 				if not macroIndex then validIcon = nil end -- show placeholder icon when macro is missing/renamed
 			else
 				btn:SetAttribute("type1", "spell")
