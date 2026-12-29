@@ -556,7 +556,7 @@ function Healbox:UpdateSpells()
 
 			if mIndex then
 				local _, _, mIcon = GetSpellInfo(actualSpell)
-				if not mIcon then _, _, mIcon = GetMacroInfo(mIndex) end
+				if not mIcon then _, mIcon = GetMacroInfo(mIndex) end
 				if mIcon then icons[i] = mIcon end
 			elseif not icons[i] then
 				_, _, icons[i] = GetSpellInfo(actualSpell)
@@ -896,7 +896,7 @@ function Healbox:OnSpellButtonEnter(btn)
 
 	if spellName:sub(1, 6) == "macro:" then
 		local macroIndex = ResolveMacroIndex(spellName)
-		local macroName, _, iconPath = macroIndex and GetMacroInfo(macroIndex)
+		local macroName, iconPath = macroIndex and GetMacroInfo(macroIndex)
 		if macroName then
 			GameTooltip:SetText(iconPath and ("|T" .. iconPath .. ":16|t " .. macroName) or macroName, 1, 1, 1)
 			local main = self.mainSpell[spellName]
@@ -944,7 +944,7 @@ function Healbox:OnSpellButtonReceiveDrag(btn)
 		local sName = GetSpellInfo(index, bookType)
 		if sName then saveValue, _, icon = GetSpellInfo(sName) end
 	elseif infoType == "macro" and index then
-		local mName, _, iconPath = GetMacroInfo(index)
+		local mName, iconPath = GetMacroInfo(index)
 		saveValue = "macro:" .. (mName or tostring(index))
 		local spellName = GetMacroSpell(index)
 		if spellName then _, _, icon = GetSpellInfo(spellName) else icon = iconPath end
