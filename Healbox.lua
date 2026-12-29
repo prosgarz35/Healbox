@@ -349,7 +349,7 @@ function Healbox:CreateOptionsUI()
 		return slider
 	end
 
-	CreateSlider("ButtonCount", "Number of Buttons", 1, MAX_BUTTONS, 1, -60, "%.0f", "buttonCount", function() Healbox:UpdateButtons() end)
+	CreateSlider("ButtonCount", "Number of Buttons", 1, MAX_BUTTONS, 1, -60, "%.0f", "buttonCount", function() Healbox:UpdateSpells() end)
 	CreateSlider("Scale", "Scale", 0.5, 2.0, 0.05, -110, "%.2f", "scale", function() Healbox:UpdateScale() end)
 	
 	-- PredictBar toggle (CheckButton for 3.3.5a)
@@ -387,7 +387,7 @@ function Healbox:ADDON_LOADED(name)
 
 	local savedDB = type(_G.HealboxDB) == "table" and _G.HealboxDB or {}
 	for k, v in pairs(DB) do
-		if savedDB[k] == nil then
+		if savedDB[k] == nil or (type(v) == "table" and type(savedDB[k]) ~= "table") then
 			savedDB[k] = type(v) == "table" and {} or v
 		end
 	end
@@ -534,7 +534,6 @@ function Healbox:UpdateSpells()
 				end
 			end
 			self.actualSpell[spellName] = actualSpell
-			self.activeSpellsHash[actualSpell] = true
 
 			if mIndex then
 				local _, _, mIcon = GetSpellInfo(actualSpell)
@@ -545,6 +544,7 @@ function Healbox:UpdateSpells()
 			end
 
 			if i <= count then
+				self.activeSpellsHash[actualSpell] = true
 				local cure = CuresByName[actualSpell]
 				if cure then
 					for k, v in pairs(cure) do if v then self.canCure[k] = true end end
