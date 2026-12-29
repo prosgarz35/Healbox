@@ -65,10 +65,8 @@ local GetMacroSpell = _G.GetMacroSpell
 local GetMacroIndexByName = _G.GetMacroIndexByName
 
 local function ResolveMacroIndex(spell)
-	local arg = spell:sub(7)
-	local idx = GetMacroIndexByName(arg)
-	-- tonumber fallback keeps compatibility with legacy "macro:<index>" saves
-	return (idx and idx > 0) and idx or tonumber(arg)
+	local idx = GetMacroIndexByName(spell:sub(7))
+	return (idx and idx > 0) and idx or nil
 end
 
 ---@type fun(index: number, bookType: string): boolean
@@ -306,8 +304,11 @@ function Healbox:CreatePartyHeader()
 
 	local pos = DB.positions["Party"]
 	local p, rp, x, y = "TOPLEFT", "TOPLEFT", 100, -200
-	if pos then
-		p, rp, x, y = pos.point or p, pos.relativePoint or rp, pos.x or x, pos.y or y
+	if type(pos) == "table" then
+		p = type(pos.point) == "string" and pos.point or p
+		rp = type(pos.relativePoint) == "string" and pos.relativePoint or rp
+		x = tonumber(pos.x) or x
+		y = tonumber(pos.y) or y
 	end
 
 	container:SetPoint(p, UIParent, rp, x, y)
@@ -634,7 +635,7 @@ function Healbox:UpdateButtons()
 					btn:SetAttribute("type1", "spell")
 					btn:SetAttribute("spell", hasSpell and spell or nil)
 				end
-				btn.icon:SetTexture((hasSpell and icons[i]) or "Interface/Icons/INV_Misc_QuestionMark")
+				btn.icon:SetTexture((hasSpell and type(icons[i]) == "string" and icons[i]) or "Interface/Icons/INV_Misc_QuestionMark")
 				local c = hasSpell and 1 or 0.5
 				btn.icon:SetVertexColor(c, c, c)
 				btn.colorState = nil
