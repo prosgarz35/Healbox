@@ -524,34 +524,33 @@ end
 
 Healbox.UPDATE_MACROS = Healbox.SPELLS_CHANGED
 
+local function ParseMacroMainSpell(mIndex)
+	local body = mIndex and GetMacroBody(mIndex)
+	if type(body) ~= "string" then return nil end
+	local castLine = body:match("/cast%s+([^\n]+)")
+	if not castLine then return nil end
+	local clean = castLine:gsub("%[.-]%s*", ""):match("^([^;]+)")
+	clean = clean and clean:match("^%s*(.-)%s*$")
+	return (clean and clean ~= "") and clean or nil
+end
+
 function Healbox:UpdateSpells()
 	wipe(self.activeSpellsHash)
 	wipe(self.actualSpell)
 	wipe(self.mainSpell)
 	for k in pairs(self.canCure) do self.canCure[k] = false end
 
-	local count = DB.buttonCount
-	local spells = DB.spells
-	local icons = DB.icons
+	local count, spells, icons = DB.buttonCount, DB.spells, DB.icons
 
 	for i = 1, MAX_BUTTONS do
 		local spellName = spells[i]
 		if type(spellName) == "string" and spellName ~= "" then
-			local actualSpell = spellName
-			local mIndex
+			local actualSpell, mIndex = spellName, nil
 			if spellName:sub(1, 6) == "macro:" then
 				-- shortcut: uses GetMacroSpell + first /cast for indicators/tooltip; no custom condition parser
 				mIndex = ResolveMacroIndex(spellName)
 				actualSpell = (mIndex and GetMacroSpell(mIndex)) or spellName
-				local macroText = mIndex and GetMacroBody(mIndex)
-				if type(macroText) == "string" then
-					local castLine = macroText:match("/cast%s+([^\n]+)")
-					if castLine then
-						local clean = castLine:gsub("%[.-]%s*", ""):match("^([^;]+)")
-						clean = clean and clean:match("^%s*(.-)%s*$")
-						if clean and clean ~= "" then self.mainSpell[spellName] = clean end
-					end
-				end
+				self.mainSpell[spellName] = ParseMacroMainSpell(mIndex)
 			end
 			self.actualSpell[spellName] = actualSpell
 
@@ -628,45 +627,39 @@ end
 
 function Healbox:UpdateButtons()
 	if InCombatLockdown() then self.pendingButtonUpdate = true; return end
-	
-	local count = DB.buttonCount
-	local spells = DB.spells
-	local icons = DB.icons
-	
+
+	local count, spells, icons = DB.buttonCount, DB.spells, DB.icons
+
 	for fi = 1, #self.activeFrames do
 		local frame = self.activeFrames[fi]
-		local lastVisibleElement = frame
 
-		for i = 1, MAX_BUTTONS do
+		for i = 1, count do
 			local btn = frame.spellButtons[i]
-			if i <= count then
-				btn:Show()
-				local spell = spells[i]
-				local hasSpell = (type(spell) == "string" and spell ~= "")
-				local validIcon = hasSpell and type(icons[i]) == "string" and icons[i]
-				if hasSpell and spell:sub(1, 6) == "macro:" then
-					local macroIndex = ResolveMacroIndex(spell)
-					-- 3.3.5a does not inject frame unit into macro body; macro handles its own target
-					btn:SetAttribute("type1", "macro")
-					btn:SetAttribute("macro", macroIndex)
-					btn:SetAttribute("macrotext", macroIndex and GetMacroBody(macroIndex) or nil)
-					if not macroIndex then validIcon = nil end -- show placeholder icon when macro is missing/renamed
-				else
-					btn:SetAttribute("type1", "spell")
-					btn:SetAttribute("spell", hasSpell and spell or nil)
-				end
-				btn.icon:SetTexture(validIcon or "Interface/Icons/INV_Misc_QuestionMark")
-				local c = hasSpell and 1 or 0.5
-				btn.icon:SetVertexColor(c, c, c)
-				btn.colorState = nil
-				lastVisibleElement = btn
+			btn:Show()
+			local spell = spells[i]
+			local hasSpell = (type(spell) == "string" and spell ~= "")
+			local validIcon = hasSpell and type(icons[i]) == "string" and icons[i]
+			if hasSpell and spell:sub(1, 6) == "macro:" then
+				local macroIndex = ResolveMacroIndex(spell)
+				-- 3.3.5a does not inject frame unit into macro body; macro handles its own target
+				btn:SetAttribute("type1", "macro")
+				btn:SetAttribute("macro", macroIndex)
+				btn:SetAttribute("macrotext", macroIndex and GetMacroBody(macroIndex) or nil)
+				if not macroIndex then validIcon = nil end -- show placeholder icon when macro is missing/renamed
 			else
-				btn:Hide()
+				btn:SetAttribute("type1", "spell")
+				btn:SetAttribute("spell", hasSpell and spell or nil)
 			end
+			btn.icon:SetTexture(validIcon or "Interface/Icons/INV_Misc_QuestionMark")
+			local c = hasSpell and 1 or 0.5
+			btn.icon:SetVertexColor(c, c, c)
+			btn.colorState = nil
 		end
+		for i = count + 1, MAX_BUTTONS do frame.spellButtons[i]:Hide() end
 
 		if frame.CurseBar then
-			frame.CurseBar:SetPoint("RIGHT", lastVisibleElement, "RIGHT", 4, 0)
+			local last = count > 0 and frame.spellButtons[count] or frame
+			frame.CurseBar:SetPoint("RIGHT", last, "RIGHT", 4, 0)
 		end
 	end
 	self:UpdateCooldowns()
@@ -694,6 +687,14 @@ local function SetBtnState(btn, state)
 	btn.icon:SetVertexColor(c[1], c[2], c[3])
 end
 
+local function GetBtnState(self, spellName, unit, canCheck)
+	if not canCheck then return 4 end
+	local isUsable, notEnoughMana = self.usableCache[spellName], self.manaCache[spellName]
+	local inRange = IsSpellInRange(self.actualSpell[spellName] or spellName, unit) -- checks frame unit, even if macro targets elsewhere
+	return ((isUsable or notEnoughMana) and inRange == 0 and 1)
+		or (isUsable and 2) or (notEnoughMana and 3) or 4
+end
+
 function Healbox:OnUpdateTimer()
 	local count = DB.buttonCount
 	local spells = DB.spells
@@ -709,23 +710,12 @@ function Healbox:OnUpdateTimer()
 	for fi = 1, #self.activeFrames do
 		local frame = self.activeFrames[fi]
 		local unit = frame.TargetUnit
-
-		if type(unit) == "string" and UnitIsVisible(unit) and not UnitIsDeadOrGhost(unit) then
+		if unit then
+			local canCheck = type(unit) == "string" and UnitIsVisible(unit) and not UnitIsDeadOrGhost(unit)
 			for i = 1, count do
 				local spellName = spells[i]
 				if type(spellName) == "string" and spellName ~= "" then
-					local isUsable = self.usableCache[spellName]
-					local notEnoughMana = self.manaCache[spellName]
-					local inRange = IsSpellInRange(self.actualSpell[spellName] or spellName, unit) -- checks frame unit, even if macro targets elsewhere
-					local state = ((isUsable or notEnoughMana) and inRange == 0 and 1)
-						or (isUsable and 2) or (notEnoughMana and 3) or 4
-					SetBtnState(frame.spellButtons[i], state)
-				end
-			end
-		elseif unit then
-			for i = 1, count do
-				if type(spells[i]) == "string" and spells[i] ~= "" then
-					SetBtnState(frame.spellButtons[i], 4)
+					SetBtnState(frame.spellButtons[i], GetBtnState(self, spellName, unit, canCheck))
 				end
 			end
 		end
@@ -889,47 +879,47 @@ function Healbox:UpdateUnitDebuffs(frame, unit)
 	end
 end
 
+local RANGE_TEXT = {
+	[0] = { "|cFFFF3333Out of Range|r", 1, 0.3, 0.3 },
+	[1] = { "|cFF33FF33In Range|r", 0.3, 1, 0.3 },
+}
+local RANGE_NA = { "|cFF888888Not Applicable|r", 0.5, 0.5, 0.5 }
+
 function Healbox:OnSpellButtonEnter(btn)
-	local spells = DB.spells
-	local spellName = spells[btn.index]
-	
+	local spellName = DB.spells[btn.index]
 	GameTooltip:SetOwner(btn, "ANCHOR_TOPLEFT")
-	if type(spellName) == "string" and spellName ~= "" then
-		if spellName:sub(1, 6) == "macro:" then
-			-- Macro: show tooltip with macro info
-			local macroIndex = ResolveMacroIndex(spellName)
-			local macroName, _, iconPath = macroIndex and GetMacroInfo(macroIndex)
-			if macroName then
-				GameTooltip:SetText(iconPath and ("|T" .. iconPath .. ":16|t " .. macroName) or macroName, 1, 1, 1)
-				local main = self.mainSpell[spellName]
-				local link = main and GetSpellLink(main)
-				if type(link) == "string" then
-					GameTooltip:AddLine(SPACER, 0, 0, 0)
-					GameTooltip:AddLine("Main Spell: " .. link, 0.5, 0.8, 1)
-				end
-			else
-				GameTooltip:SetText("|cFFFF3333Missing Macro:|r " .. spellName:sub(7), 1, 1, 1)
+
+	if type(spellName) ~= "string" or spellName == "" then
+		GameTooltip:SetText("|cFFFFFFFFNo Spell|n|cFF00FF00Drag and drop a spell or macro|nhere from your spellbook.")
+		GameTooltip:Show()
+		return
+	end
+
+	if spellName:sub(1, 6) == "macro:" then
+		local macroIndex = ResolveMacroIndex(spellName)
+		local macroName, _, iconPath = macroIndex and GetMacroInfo(macroIndex)
+		if macroName then
+			GameTooltip:SetText(iconPath and ("|T" .. iconPath .. ":16|t " .. macroName) or macroName, 1, 1, 1)
+			local main = self.mainSpell[spellName]
+			local link = main and GetSpellLink(main)
+			if type(link) == "string" then
+				GameTooltip:AddLine(SPACER, 0, 0, 0)
+				GameTooltip:AddLine("Main Spell: " .. link, 0.5, 0.8, 1)
 			end
 		else
-			local link = GetSpellLink(spellName)
-			if type(link) == "string" then GameTooltip:SetHyperlink(link) end
-		end
-
-		local unit = btn:GetParent().TargetUnit -- always checks frame unit, even if a macro targets elsewhere
-		if unit and UnitExists(unit) then
-			GameTooltip:AddLine(SPACER, 0, 0, 0)
-			GameTooltip:AddLine("Target: |cFF00FF00" .. (UnitName(unit) or ""), 1, 1, 1)
-			local inRange = IsSpellInRange(self.actualSpell[spellName] or spellName, unit)
-			if inRange == 0 then
-				GameTooltip:AddLine("|cFFFF3333Out of Range|r", 1, 0.3, 0.3)
-			elseif inRange == 1 then
-				GameTooltip:AddLine("|cFF33FF33In Range|r", 0.3, 1, 0.3)
-			else
-				GameTooltip:AddLine("|cFF888888Not Applicable|r", 0.5, 0.5, 0.5)
-			end
+			GameTooltip:SetText("|cFFFF3333Missing Macro:|r " .. spellName:sub(7), 1, 1, 1)
 		end
 	else
-		GameTooltip:SetText("|cFFFFFFFFNo Spell|n|cFF00FF00Drag and drop a spell or macro|nhere from your spellbook.")
+		local link = GetSpellLink(spellName)
+		if type(link) == "string" then GameTooltip:SetHyperlink(link) end
+	end
+
+	local unit = btn:GetParent().TargetUnit -- always checks frame unit, even if a macro targets elsewhere
+	if unit and UnitExists(unit) then
+		GameTooltip:AddLine(SPACER, 0, 0, 0)
+		GameTooltip:AddLine("Target: |cFF00FF00" .. (UnitName(unit) or ""), 1, 1, 1)
+		local r = RANGE_TEXT[IsSpellInRange(self.actualSpell[spellName] or spellName, unit)] or RANGE_NA
+		GameTooltip:AddLine(r[1], r[2], r[3], r[4])
 	end
 	GameTooltip:Show()
 end
