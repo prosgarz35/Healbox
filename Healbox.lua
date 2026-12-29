@@ -67,6 +67,7 @@ local GetMacroIndexByName = _G.GetMacroIndexByName
 local function ResolveMacroIndex(spell)
 	local arg = spell:sub(7)
 	local idx = GetMacroIndexByName(arg)
+	-- tonumber fallback keeps compatibility with legacy "macro:<index>" saves
 	return (idx and idx > 0) and idx or tonumber(arg)
 end
 
@@ -557,7 +558,10 @@ function Healbox:UpdateSpells()
 
 	for i = 1, #self.activeFrames do
 		local frame = self.activeFrames[i]
-		if frame.TargetUnit then self:UpdateUnitDebuffs(frame, frame.TargetUnit) end
+		if frame.TargetUnit then
+			self:UpdateUnitBuffs(frame, frame.TargetUnit)
+			self:UpdateUnitDebuffs(frame, frame.TargetUnit)
+		end
 	end
 	self:UpdateButtons()
 end
@@ -622,6 +626,7 @@ function Healbox:UpdateButtons()
 				local hasSpell = (type(spell) == "string" and spell ~= "")
 				if hasSpell and spell:sub(1, 6) == "macro:" then
 					local macroIndex = ResolveMacroIndex(spell)
+					-- 3.3.5a does not inject frame unit into macro body; macro handles its own target
 					btn:SetAttribute("type1", "macro")
 					btn:SetAttribute("macro", macroIndex)
 					btn:SetAttribute("macrotext", macroIndex and GetMacroBody(macroIndex) or nil)
