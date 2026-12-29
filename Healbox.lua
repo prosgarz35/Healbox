@@ -8,6 +8,7 @@ local addonName = ...
 ---@field spells table<number, string|nil>
 ---@field icons table<number, string|nil>
 ---@field positions table<string, any>
+---@field showPredictBar boolean
 
 local Healbox = {
 	activeFrames = {},
@@ -102,6 +103,7 @@ local unitPowerEvents = {
 ---@type table<string, table<string, boolean>|nil>
 local CuresByName = {}
 
+-- 3.3.5a has no API returning dispel type per spell; localized via GetSpellInfo
 ---@type { [1]: number, [2]: table<string, boolean> }[]
 local SPELL_LIST = {
 	{ 2782, { Curse = true } },
@@ -390,6 +392,8 @@ function Healbox:ADDON_LOADED(name)
 		end
 	end
 	DB = savedDB
+	DB.buttonCount = math_min(MAX_BUTTONS, math_max(1, math_floor((tonumber(DB.buttonCount) or 5) + 0.5)))
+	DB.scale = math_min(2.0, math_max(0.5, tonumber(DB.scale) or 1.0))
 	_G.HealboxDB = DB
 
 	self:CreateOptionsUI()
@@ -397,6 +401,7 @@ function Healbox:ADDON_LOADED(name)
 	_G.SLASH_HEALBOX1 = "/healbox"
 	_G.SLASH_HEALBOX2 = "/hb"
 	_G.SlashCmdList["HEALBOX"] = function()
+		-- WotLK bug: first call opens the frame, second selects the category
 		InterfaceOptionsFrame_OpenToCategory("Healbox")
 		InterfaceOptionsFrame_OpenToCategory("Healbox")
 	end
@@ -684,6 +689,7 @@ function Healbox:OnUpdateTimer()
 				local guid = UnitGUID(unit)
 				local hc = self.HealComm
 				local now4 = GetTime() + 4
+				-- No cutoff for casts so slow heals show immediately; 4s window for HoTs/bombs
 				local predictedHeal = guid and math_floor(((hc:GetHealAmount(guid, hc.CASTED_HEALS) or 0) + (hc:GetHealAmount(guid, hc.HOT_HEALS + hc.BOMB_HEALS, now4) or 0)) * (hc:GetHealModifier(guid) or 1)) or 0
 				local maxHp = UnitHealthMax(unit) or 1
 				local currentHp = UnitHealth(unit) or 0
@@ -804,7 +810,7 @@ function Healbox:UpdateUnitBuffs(frame, unit)
 			local buffFrame = frame.buffFrames[buffIndex]
 			if buffFrame then
 				buffFrame.icon:SetTexture(icon)
-				buffFrame.count:SetText(count > 1 and count or "")
+				buffFrame.count:SetText((count or 0) > 1 and count or "")
 				if duration and duration > 0 then
 					buffFrame.cooldown:SetCooldown(expirationTime - duration, duration)
 					buffFrame.cooldown:Show()
