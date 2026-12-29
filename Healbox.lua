@@ -923,7 +923,7 @@ function Healbox:OnSpellButtonEnter(btn)
 			if type(link) == "string" then GameTooltip:SetHyperlink(link) end
 		end
 
-		local unit = btn:GetParent().TargetUnit
+		local unit = btn:GetParent().TargetUnit -- always checks frame unit, even if a macro targets elsewhere
 		if unit and UnitExists(unit) then
 			GameTooltip:AddLine(SPACER, 0, 0, 0)
 			GameTooltip:AddLine("Target: |cFF00FF00" .. (UnitName(unit) or ""), 1, 1, 1)
