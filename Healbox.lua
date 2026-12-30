@@ -28,7 +28,7 @@ local MAX_BUTTONS = 15
 local SPACER = " "
 
 local _G = _G
-local wipe, unpack, pairs, ipairs, type, next = wipe, unpack, pairs, ipairs, type, next
+local wipe, unpack, pairs, ipairs, type, next, pcall = wipe, unpack, pairs, ipairs, type, next, pcall
 local math_max, math_min, math_floor = math.max, math.min, math.floor
 local string_format = string.format
 
@@ -82,7 +82,7 @@ local GetSpellCooldown = _G.GetSpellCooldown
 local CooldownFrame_SetTimer = _G.CooldownFrame_SetTimer
 local GetRaidTargetIndex = _G.GetRaidTargetIndex
 local SetRaidTargetIconTexture = _G.SetRaidTargetIconTexture
-local GetTime = _G.GetTime
+local GetTime, GetNumRaidMembers = _G.GetTime, _G.GetNumRaidMembers
 
 local EventFrame = CreateFrame("Frame")
 
@@ -194,7 +194,7 @@ local function CreateSpellButton(parent, index)
 	btn:SetPoint("LEFT", parent, "RIGHT", 4 + (index - 1) * 32, 0)
 	
 	btn:SetAttribute("type1", "spell")
-	btn:SetAttribute("useparent-unit", "true")
+	btn:SetAttribute("useparent-unit", true)
 	btn:RegisterForClicks("AnyUp")
 	btn:RegisterForDrag("LeftButton")
 	
@@ -254,7 +254,6 @@ local function InitialConfigFunction(self)
 	for i = 1, MAX_BUTTONS do self.spellButtons[i] = CreateSpellButton(self, i) end
 
 	Healbox.activeFrames[#Healbox.activeFrames + 1] = self
-	Healbox:UpdateButtons()
 
 	self:SetScript("OnShow", function(f) Healbox:OnFrameShow(f) end)
 	self:SetScript("OnHide", function(f) Healbox:OnFrameHide(f) end)
@@ -268,16 +267,22 @@ function Healbox:CreatePartyHeader()
 	container:SetMovable(true)
 	container:SetClampedToScreen(true)
 	container:RegisterForDrag("LeftButton")
-	container:SetScript("OnDragStart", function(f)
-		if not InCombatLockdown() then f:StartMoving() end
-	end)
-	container:SetScript("OnDragStop", function(f)
+	local function StopPartyDrag(f)
+		if not f.isMoving or InCombatLockdown() then return end
+		f.isMoving = false
 		f:StopMovingOrSizing()
 		local p, _, rp, x, y = f:GetPoint()
+		if not p then return end
 		DB.positions["Party"] = DB.positions["Party"] or {}
 		local pos = DB.positions["Party"]
 		pos.point, pos.relativePoint, pos.x, pos.y = p, rp, x, y
+	end
+	container.stopDrag = StopPartyDrag
+	container:SetScript("OnDragStart", function(f)
+		if not InCombatLockdown() then f.isMoving = true; f:StartMoving() end
 	end)
+	container:SetScript("OnDragStop", StopPartyDrag)
+	container:SetScript("OnHide", StopPartyDrag)
 	
 	local title = container:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 	title:SetPoint("TOPLEFT", 5, -2)
@@ -342,11 +347,10 @@ function Healbox:CreateOptionsUI()
 			DB[dbKey] = val
 			if updateFunc then updateFunc() end
 		end
-		slider:SetScript("OnValueChanged", OnChanged)
-		
 		local initVal = DB[dbKey] or minVal
 		slider:SetValue(initVal)
-		OnChanged(slider, initVal)
+		label:SetText(text .. ": " .. string_format(formatStr, initVal))
+		slider:SetScript("OnValueChanged", OnChanged)
 		return slider
 	end
 
@@ -370,28 +374,76 @@ function Healbox:CreateOptionsUI()
 	InterfaceOptions_AddCategory(panel)
 end
 
+local function CleanSpellToID(hc)
+	if type(hc.spellToID) == "table" then
+		for k, v in pairs(hc.spellToID) do
+			if not v then hc.spellToID[k] = nil end
+		end
+	end
+end
+
+-- Guard against LibHealComm-4.0 r66 dropping PLAYER_ENTERING_WORLD, false-caching spellToID, and nil talent .spent
+local function SyncHealComm(self)
+	local hc = self.HealComm
+	if not hc then return end
+	local pGuid = UnitGUID("player")
+	if pGuid and type(hc.guidToUnit) == "table" then hc.guidToUnit[pGuid] = "player" end
+	CleanSpellToID(hc)
+	if type(hc.talentData) == "table" then
+		for _, v in pairs(hc.talentData) do
+			if type(v) == "table" and v.spent == nil then v.spent = 0 end
+		end
+	end
+	if hc.PLAYER_TALENT_UPDATE then hc:PLAYER_TALENT_UPDATE() end
+	if hc.ZONE_CHANGED_NEW_AREA then hc:ZONE_CHANGED_NEW_AREA() end
+	local syncRoster = GetNumRaidMembers() > 0 and hc.RAID_ROSTER_UPDATE or hc.PARTY_MEMBERS_CHANGED
+	if syncRoster then pcall(syncRoster, hc) end
+end
+
+local function EnsureUnitSynced(self, unit)
+	local hc = self.HealComm
+	local guid = hc and UnitGUID(unit)
+	if guid and type(hc.guidToUnit) == "table" and not hc.guidToUnit[guid] then
+		SyncHealComm(self)
+	end
+end
+
+local function PurgeHealComm(hc, now)
+	CleanSpellToID(hc)
+	if type(hc.pendingHeals) == "table" then
+		for _, spells in pairs(hc.pendingHeals) do
+			for _, pending in pairs(spells) do
+				if (pending.bitType == hc.DIRECT_HEALS or pending.bitType == hc.BOMB_HEALS) and (pending.endTime or 0) + 1 < now then
+					wipe(pending)
+				end
+			end
+		end
+	end
+end
+
+local function UpdateFramePredict(frame, hc, now4)
+	local unit = hc and frame.TargetUnit
+	if type(unit) == "string" and UnitExists(unit) and UnitIsConnected(unit) and not UnitIsDeadOrGhost(unit) then
+		local guid = UnitGUID(unit)
+		-- No cutoff for casts so slow heals show immediately; 4s window for HoTs/bombs
+		local predictedHeal = guid and math_floor(((hc:GetHealAmount(guid, hc.CASTED_HEALS) or 0) + (hc:GetHealAmount(guid, hc.HOT_HEALS + hc.BOMB_HEALS, now4) or 0)) * (hc:GetHealModifier(guid) or 1)) or 0
+		local maxHp = UnitHealthMax(unit) or 1
+		local currentHp = UnitHealth(unit) or 0
+		if predictedHeal > 0 and currentHp < maxHp then
+			frame.predictBar:SetMinMaxValues(0, maxHp)
+			frame.predictBar:SetValue(math_min(maxHp, currentHp + predictedHeal))
+			frame.predictBar:Show()
+			return
+		end
+	end
+	frame.predictBar:Hide()
+end
+
 function Healbox:UpdatePredictBars()
 	local hc = DB.showPredictBar and self.HealComm
 	local now4 = hc and (GetTime() + 4)
 	for fi = 1, #self.activeFrames do
-		local frame = self.activeFrames[fi]
-		local unit = hc and frame.TargetUnit
-		if type(unit) == "string" and UnitExists(unit) and UnitIsConnected(unit) and not UnitIsDeadOrGhost(unit) then
-			local guid = UnitGUID(unit)
-			-- No cutoff for casts so slow heals show immediately; 4s window for HoTs/bombs
-			local predictedHeal = guid and math_floor(((hc:GetHealAmount(guid, hc.CASTED_HEALS) or 0) + (hc:GetHealAmount(guid, hc.HOT_HEALS + hc.BOMB_HEALS, now4) or 0)) * (hc:GetHealModifier(guid) or 1)) or 0
-			local maxHp = UnitHealthMax(unit) or 1
-			local currentHp = UnitHealth(unit) or 0
-			if predictedHeal > 0 and currentHp < maxHp then
-				frame.predictBar:SetMinMaxValues(0, maxHp)
-				frame.predictBar:SetValue(math_min(maxHp, currentHp + predictedHeal))
-				frame.predictBar:Show()
-			else
-				frame.predictBar:Hide()
-			end
-		else
-			frame.predictBar:Hide()
-		end
+		UpdateFramePredict(self.activeFrames[fi], hc, now4)
 	end
 end
 
@@ -453,6 +505,7 @@ function Healbox:PLAYER_LOGIN()
 	EventFrame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 	EventFrame:RegisterEvent("SPELLS_CHANGED")
 	EventFrame:RegisterEvent("UPDATE_MACROS")
+	EventFrame:RegisterEvent("PLAYER_REGEN_DISABLED")
 	EventFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
 	EventFrame:RegisterEvent("SPELL_UPDATE_COOLDOWN")
 	EventFrame:RegisterEvent("SPELL_UPDATE_USABLE")
@@ -468,6 +521,7 @@ function Healbox:PLAYER_LOGIN()
 		HealComm.RegisterCallback(self, "HealComm_HealStopped", "UpdatePredictBars")
 		HealComm.RegisterCallback(self, "HealComm_ModifierChanged", "UpdatePredictBars")
 		HealComm.RegisterCallback(self, "HealComm_GUIDDisappeared", "UpdatePredictBars")
+		SyncHealComm(self)
 	end
 end
 
@@ -478,10 +532,13 @@ function Healbox:OnUnitEvent(event, unit)
 	local isHealth = (event == "UNIT_HEALTH" or event == "UNIT_MAXHEALTH")
 	local isAura = (event == "UNIT_AURA")
 	local isName = (event == "UNIT_NAME_UPDATE")
+	local hc = isHealth and DB.showPredictBar and self.HealComm
+	local now4 = hc and (GetTime() + 4)
 	
 	for frame in pairs(self.unitFrames[unit]) do 
 		if isHealth then 
 			self:UpdateUnitHealth(frame, unit)
+			UpdateFramePredict(frame, hc, now4)
 		elseif isAura then 
 			self:UpdateUnitBuffs(frame, unit)
 			self:UpdateUnitDebuffs(frame, unit)
@@ -491,10 +548,12 @@ function Healbox:OnUnitEvent(event, unit)
 			self:UpdateUnitMana(frame, unit) 
 		end
 	end
+	if isName then EnsureUnitSynced(self, unit) end
 end
 
 -- WoW 3.3.5a SecureGroupHeader can stay blank after roster/combat/zone transitions
 function Healbox:RefreshHeader()
+	SyncHealComm(self)
 	if InCombatLockdown() then
 		self.pendingRosterUpdate = true
 		return
@@ -502,6 +561,11 @@ function Healbox:RefreshHeader()
 	self.pendingRosterUpdate = false
 	local h = self.partyContainer and self.partyContainer.header
 	if h then h:Hide(); h:Show() end
+end
+
+function Healbox:PLAYER_REGEN_DISABLED()
+	local c = self.partyContainer
+	if c and c.stopDrag then c.stopDrag(c) end
 end
 
 function Healbox:PLAYER_REGEN_ENABLED()
@@ -519,10 +583,13 @@ function Healbox:PLAYER_REGEN_ENABLED()
 end
 
 function Healbox:SPELLS_CHANGED()
+	SyncHealComm(self)
 	self:UpdateSpells()
 end
 
-Healbox.UPDATE_MACROS = Healbox.SPELLS_CHANGED
+function Healbox:UPDATE_MACROS()
+	self:UpdateSpells()
+end
 
 local function ParseMacroMainSpell(mIndex)
 	local body = mIndex and GetMacroBody(mIndex)
@@ -549,8 +616,9 @@ function Healbox:UpdateSpells()
 			if spellName:sub(1, 6) == "macro:" then
 				-- shortcut: uses GetMacroSpell + first /cast for indicators/tooltip; no custom condition parser
 				mIndex = ResolveMacroIndex(spellName)
-				actualSpell = (mIndex and GetMacroSpell(mIndex)) or spellName
-				self.mainSpell[spellName] = ParseMacroMainSpell(mIndex)
+				local main = ParseMacroMainSpell(mIndex)
+				self.mainSpell[spellName] = main
+				actualSpell = (mIndex and GetMacroSpell(mIndex)) or main or spellName
 			end
 			self.actualSpell[spellName] = actualSpell
 
@@ -704,6 +772,7 @@ function Healbox:OnUpdateTimer()
 		self.needsCacheUpdate = false
 	end
 
+	if self.HealComm then PurgeHealComm(self.HealComm, GetTime()) end
 	self:UpdatePredictBars()
 
 	for fi = 1, #self.activeFrames do
@@ -742,9 +811,12 @@ end
 ---@param unit string
 function Healbox:RefreshFrameData(frame, unit)
 	if not unit then return end
+	EnsureUnitSynced(self, unit)
 	frame.healthBar.text:SetText(UnitName(unit) or "Unknown")
 	UpdateUnitRaidIcon(frame, unit)
 	self:UpdateUnitHealth(frame, unit)
+	local hc = DB.showPredictBar and self.HealComm
+	UpdateFramePredict(frame, hc, hc and (GetTime() + 4))
 	self:UpdateUnitMana(frame, unit)
 	self:UpdateUnitBuffs(frame, unit)
 	self:UpdateUnitDebuffs(frame, unit)
@@ -910,7 +982,7 @@ function Healbox:OnSpellButtonEnter(btn)
 		end
 	else
 		local link = GetSpellLink(spellName)
-		if type(link) == "string" then GameTooltip:SetHyperlink(link) end
+		if type(link) == "string" then GameTooltip:SetHyperlink(link) else GameTooltip:SetText(spellName, 1, 1, 1) end
 	end
 
 	local unit = btn:GetParent().TargetUnit -- always checks frame unit, even if a macro targets elsewhere
@@ -945,9 +1017,7 @@ function Healbox:OnSpellButtonReceiveDrag(btn)
 		if sName then saveValue, _, icon = GetSpellInfo(sName) end
 	elseif infoType == "macro" and index then
 		local mName, iconPath = GetMacroInfo(index)
-		saveValue = "macro:" .. (mName or tostring(index))
-		local spellName = GetMacroSpell(index)
-		if spellName then _, _, icon = GetSpellInfo(spellName) else icon = iconPath end
+		saveValue, icon = "macro:" .. (mName or tostring(index)), iconPath
 	else
 		return
 	end
@@ -1026,16 +1096,20 @@ local function OnPowerEvent(unit)
 	Healbox:OnUnitEvent("UNIT_POWER", unit)
 end
 
+local function OnRosterEvent()
+	Healbox:RefreshHeader()
+end
+
 local EventHandlers = {
 	UNIT_HEALTH = function(unit) Healbox:OnUnitEvent("UNIT_HEALTH", unit) end,
 	UNIT_MAXHEALTH = function(unit) Healbox:OnUnitEvent("UNIT_MAXHEALTH", unit) end,
 	UNIT_CONNECTION = function(unit) Healbox:OnUnitEvent("UNIT_HEALTH", unit); Healbox:OnUnitEvent("UNIT_POWER", unit) end,
 	UNIT_NAME_UPDATE = function(unit) Healbox:OnUnitEvent("UNIT_NAME_UPDATE", unit) end,
 	UNIT_AURA = function(unit) Healbox:OnUnitEvent("UNIT_AURA", unit) end,
-	PARTY_MEMBERS_CHANGED = function() Healbox:RefreshHeader() end,
-	RAID_ROSTER_UPDATE = function() Healbox:RefreshHeader() end,
-	PLAYER_ENTERING_WORLD = function() Healbox:RefreshHeader() end,
-	ZONE_CHANGED_NEW_AREA = function() Healbox:RefreshHeader() end,
+	PARTY_MEMBERS_CHANGED = OnRosterEvent,
+	RAID_ROSTER_UPDATE = OnRosterEvent,
+	PLAYER_ENTERING_WORLD = OnRosterEvent,
+	ZONE_CHANGED_NEW_AREA = OnRosterEvent,
 }
 
 for ev in pairs(unitPowerEvents) do
