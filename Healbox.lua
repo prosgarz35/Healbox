@@ -9,6 +9,7 @@ local addonName = ...
 ---@field icons table<number, string|nil>
 ---@field positions table<string, any>
 ---@field showPredictBar boolean
+---@field showRoleIcons boolean
 
 local Healbox = {
 	activeFrames = {},
@@ -83,6 +84,7 @@ local CooldownFrame_SetTimer = _G.CooldownFrame_SetTimer
 local GetRaidTargetIndex = _G.GetRaidTargetIndex
 local SetRaidTargetIconTexture = _G.SetRaidTargetIconTexture
 local GetTime, GetNumRaidMembers = _G.GetTime, _G.GetNumRaidMembers
+local UnitGroupRolesAssigned, GetPartyAssignment = _G.UnitGroupRolesAssigned, _G.GetPartyAssignment
 
 local EventFrame = CreateFrame("Frame")
 
@@ -90,7 +92,8 @@ local EventFrame = CreateFrame("Frame")
 local DB = {
 	buttonCount = 5, scale = 1.0,
 	spells = {}, icons = {}, positions = {},
-	showPredictBar = true  -- Default: enabled
+	showPredictBar = true,
+	showRoleIcons = true,
 }
 
 ---@type table<string, boolean|nil>
@@ -235,6 +238,12 @@ local function InitialConfigFunction(self)
 	self.healthBar.hpText = self.healthBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	self.healthBar.hpText:SetPoint("RIGHT", -6, 0)
 
+	self.roleIcon = self.healthBar:CreateTexture(nil, "OVERLAY")
+	self.roleIcon:SetSize(14, 14)
+	self.roleIcon:SetPoint("LEFT", 4, 0)
+	self.roleIcon:SetTexture("Interface/LFGFrame/UI-LFG-ICON-PORTRAITROLES")
+	self.roleIcon:Hide()
+
 	self.raidIcon = self.healthBar:CreateTexture(nil, "OVERLAY")
 	self.raidIcon:SetSize(14, 14)
 	self.raidIcon:SetPoint("CENTER")
@@ -357,19 +366,22 @@ function Healbox:CreateOptionsUI()
 	-- In combat, UpdateButtons defers secure button show/hide until PLAYER_REGEN_ENABLED
 	CreateSlider("ButtonCount", "Number of Buttons", 1, MAX_BUTTONS, 1, -60, "%.0f", "buttonCount", function() Healbox:UpdateSpells() end)
 	CreateSlider("Scale", "Scale", 0.5, 2.0, 0.05, -110, "%.2f", "scale", function() Healbox:UpdateScale() end)
-	
-	-- PredictBar toggle (CheckButton for 3.3.5a)
-	local predictBarToggle = CreateFrame("CheckButton", "HealboxPredictBarToggle", panel, "InterfaceOptionsCheckButtonTemplate")
-	predictBarToggle:SetPoint("TOPLEFT", 16, -160)
-	_G[predictBarToggle:GetName().."Text"]:SetText("Show Predicted Heals")
-	
-	-- CheckButtons in WotLK use OnClick, and GetChecked() returns 1/nil
-	predictBarToggle:SetScript("OnClick", function(self)
-		DB.showPredictBar = (self:GetChecked() and true or false)
-		Healbox:UpdatePredictBars()
-	end)
-	
-	predictBarToggle:SetChecked(DB.showPredictBar)
+
+	local function CreateCheckbox(name, text, yOffset, dbKey, updateFunc)
+		local cb = CreateFrame("CheckButton", "Healbox"..name.."Toggle", panel, "InterfaceOptionsCheckButtonTemplate")
+		cb:SetPoint("TOPLEFT", 16, yOffset)
+		_G[cb:GetName().."Text"]:SetText(text)
+		-- CheckButtons in WotLK use OnClick, and GetChecked() returns 1/nil
+		cb:SetScript("OnClick", function(s)
+			DB[dbKey] = (s:GetChecked() and true or false)
+			if updateFunc then updateFunc() end
+		end)
+		cb:SetChecked(DB[dbKey])
+		return cb
+	end
+
+	CreateCheckbox("PredictBar", "Show Predicted Heals", -160, "showPredictBar", function() Healbox:UpdatePredictBars() end)
+	CreateCheckbox("RoleIcons", "Show Role Icons", -190, "showRoleIcons", function() Healbox:PLAYER_ROLES_ASSIGNED() end)
 
 	InterfaceOptions_AddCategory(panel)
 end
@@ -461,6 +473,7 @@ function Healbox:ADDON_LOADED(name)
 	DB.buttonCount = math_min(MAX_BUTTONS, math_max(1, math_floor((tonumber(DB.buttonCount) or 5) + 0.5)))
 	DB.scale = math_min(2.0, math_max(0.5, tonumber(DB.scale) or 1.0))
 	if type(DB.showPredictBar) ~= "boolean" then DB.showPredictBar = true end
+	if type(DB.showRoleIcons) ~= "boolean" then DB.showRoleIcons = true end
 	_G.HealboxDB = DB
 
 	self:CreateOptionsUI()
@@ -501,6 +514,7 @@ function Healbox:PLAYER_LOGIN()
 	EventFrame:RegisterEvent("PARTY_MEMBERS_CHANGED")
 	EventFrame:RegisterEvent("RAID_ROSTER_UPDATE")
 	EventFrame:RegisterEvent("RAID_TARGET_UPDATE")
+	EventFrame:RegisterEvent("PLAYER_ROLES_ASSIGNED")
 	EventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
 	EventFrame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 	EventFrame:RegisterEvent("SPELLS_CHANGED")
@@ -525,6 +539,30 @@ function Healbox:PLAYER_LOGIN()
 	end
 end
 
+local ROLE_COORDS = {
+	TANK    = { 0, 19/64, 22/64, 41/64 },
+	HEALER  = { 20/64, 39/64, 1/64, 20/64 },
+	DAMAGER = { 20/64, 39/64, 22/64, 41/64 },
+}
+
+local function UpdateUnitRole(frame, unit)
+	local coords
+	if DB.showRoleIcons and unit and UnitExists(unit) then
+		local isTank, isHealer, isDamage = UnitGroupRolesAssigned(unit)
+		local role = (isTank and "TANK") or (isHealer and "HEALER") or (isDamage and "DAMAGER")
+			or (GetPartyAssignment("MAINTANK", unit) and "TANK")
+		coords = role and ROLE_COORDS[role]
+	end
+	if coords then
+		frame.roleIcon:SetTexCoord(coords[1], coords[2], coords[3], coords[4])
+		frame.roleIcon:Show()
+		frame.healthBar.text:SetPoint("LEFT", 20, 0)
+	else
+		frame.roleIcon:Hide()
+		frame.healthBar.text:SetPoint("LEFT", 6, 0)
+	end
+end
+
 ---@param event string
 ---@param unit string
 function Healbox:OnUnitEvent(event, unit)
@@ -544,6 +582,7 @@ function Healbox:OnUnitEvent(event, unit)
 			self:UpdateUnitDebuffs(frame, unit)
 		elseif isName then
 			frame.healthBar.text:SetText(UnitName(unit) or "Unknown")
+			UpdateUnitRole(frame, unit)
 		else 
 			self:UpdateUnitMana(frame, unit) 
 		end
@@ -554,6 +593,7 @@ end
 -- WoW 3.3.5a SecureGroupHeader can stay blank after roster/combat/zone transitions
 function Healbox:RefreshHeader()
 	SyncHealComm(self)
+	self:PLAYER_ROLES_ASSIGNED()
 	if InCombatLockdown() then
 		self.pendingRosterUpdate = true
 		return
@@ -790,6 +830,13 @@ function Healbox:OnUpdateTimer()
 	end
 end
 
+function Healbox:PLAYER_ROLES_ASSIGNED()
+	for i = 1, #self.activeFrames do
+		local frame = self.activeFrames[i]
+		if frame.TargetUnit then UpdateUnitRole(frame, frame.TargetUnit) end
+	end
+end
+
 local function UpdateUnitRaidIcon(frame, unit)
 	local idx = unit and GetRaidTargetIndex(unit)
 	if idx then
@@ -813,6 +860,7 @@ function Healbox:RefreshFrameData(frame, unit)
 	if not unit then return end
 	EnsureUnitSynced(self, unit)
 	frame.healthBar.text:SetText(UnitName(unit) or "Unknown")
+	UpdateUnitRole(frame, unit)
 	UpdateUnitRaidIcon(frame, unit)
 	self:UpdateUnitHealth(frame, unit)
 	local hc = DB.showPredictBar and self.HealComm
