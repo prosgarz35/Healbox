@@ -2,7 +2,7 @@
 ## Title: Healbox
 ## Notes: Performance-optimized party frame addon for WotLK 3.3.5a with LibHealComm-4.0 support
 ## Author: prosgarz35
-## Version: 1.0
+## Version: 1.0.5
 ## SavedVariablesPerCharacter: HealboxDB
 ## OptionalDeps: LibHealComm-4.0
 ## X-Website: https://gitverse.ru/prosgarz35/Healbox
