@@ -84,7 +84,7 @@ local CooldownFrame_SetTimer = _G.CooldownFrame_SetTimer
 local GetRaidTargetIndex = _G.GetRaidTargetIndex
 local SetRaidTargetIconTexture = _G.SetRaidTargetIconTexture
 local GetTime, GetNumRaidMembers = _G.GetTime, _G.GetNumRaidMembers
-local UnitGroupRolesAssigned, GetPartyAssignment = _G.UnitGroupRolesAssigned, _G.GetPartyAssignment
+local UnitGroupRolesAssigned = _G.UnitGroupRolesAssigned
 
 local EventFrame = CreateFrame("Frame")
 
@@ -549,9 +549,7 @@ local function UpdateUnitRole(frame, unit)
 	local coords
 	if DB.showRoleIcons and unit and UnitExists(unit) then
 		local isTank, isHealer, isDamage = UnitGroupRolesAssigned(unit)
-		local role = (isTank and "TANK") or (isHealer and "HEALER") or (isDamage and "DAMAGER")
-			or (GetPartyAssignment("MAINTANK", unit) and "TANK")
-		coords = role and ROLE_COORDS[role]
+		coords = (isTank and ROLE_COORDS.TANK) or (isHealer and ROLE_COORDS.HEALER) or (isDamage and ROLE_COORDS.DAMAGER)
 	end
 	if coords then
 		frame.roleIcon:SetTexCoord(coords[1], coords[2], coords[3], coords[4])
