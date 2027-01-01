@@ -29,7 +29,7 @@ local MAX_BUTTONS = 15
 local SPACER = " "
 
 local _G = _G
-local wipe, unpack, pairs, ipairs, type, next, pcall = wipe, unpack, pairs, ipairs, type, next, pcall
+local wipe, unpack, pairs, type, next, pcall = wipe, unpack, pairs, type, next, pcall
 local math_max, math_min, math_floor = math.max, math.min, math.floor
 local string_format = string.format
 
@@ -106,23 +106,6 @@ local unitPowerEvents = {
 ---@type table<string, table<string, boolean>|nil>
 local CuresByName = {}
 
--- 3.3.5a has no API returning dispel type per spell; standard WotLK only, localized via GetSpellInfo
----@type { [1]: number, [2]: table<string, boolean> }[]
-local SPELL_LIST = {
-	{ 2782, { Curse = true } },
-	{ 2893, { Poison = true } },
-	{ 8946, { Poison = true } },
-	{ 552, { Disease = true } },
-	{ 528, { Disease = true } },
-	{ 527, { Magic = true } },
-	{ 32375, { Magic = true } },
-	{ 526, { Poison = true, Disease = true } }, -- Cure Toxins (3.1.0+)
-	{ 51886, { Poison = true, Disease = true, Curse = true } },
-	{ 1152, { Poison = true, Disease = true } },
-	{ 4987, { Poison = true, Disease = true, Magic = true } },
-	{ 475, { Curse = true } }
-}
-
 local PRIORITY_ORDER = { "Curse", "Disease", "Magic", "Poison" }
 local DEBUFF_PRIORITY = { Curse = 1, Disease = 2, Magic = 3, Poison = 4 }
 local foundDebuffs = {}
@@ -146,14 +129,13 @@ local function CreateBar(parent, name, height, color, anchor)
 	bar:SetPoint("TOPLEFT", anchor or parent, anchor and "BOTTOMLEFT" or "TOPLEFT", anchor and 0 or 2, anchor and 0 or -2)
 	bar:SetStatusBarTexture("Interface/TargetingFrame/UI-StatusBar")
 	bar:SetStatusBarColor(unpack(color))
-	bar.text = bar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	return bar
 end
 
 local function CreateBuffFrame(parent, index)
 	local buff = CreateFrame("Frame", parent:GetName().."_Buff"..index, parent)
 	buff:SetSize(20, 20)
-	buff:SetPoint("RIGHT", index == 1 and parent or parent["buff"..(index-1)], "LEFT", -2, 0)
+	buff:SetPoint("RIGHT", index == 1 and parent or parent.buffFrames[index - 1], "LEFT", -2, 0)
 	
 	buff.icon = buff:CreateTexture(nil, "ARTWORK")
 	buff.icon:SetAllPoints()
@@ -165,7 +147,6 @@ local function CreateBuffFrame(parent, index)
 	buff.cooldown:SetAllPoints()
 	buff.cooldown:SetReverse(true)
 	
-	parent["buff"..index] = buff
 	buff:Hide()
 	return buff
 end
@@ -178,16 +159,6 @@ local function CreateCurseBar(parent, sizeX, sizeY, edgeSize)
 	cb:SetBackdrop({ edgeFile = "Interface/Tooltips/UI-Tooltip-Border", edgeSize = edgeSize, insets = { left = 0, right = 0, top = 0, bottom = 0 } })
 	cb:Hide()
 	return cb
-end
-
-local function CreatePredictBar(parent)
-	local bar = CreateFrame("StatusBar", parent:GetName().."_PredictBar", parent)
-	bar:SetSize(116, 24) -- Height matches healthBar
-	bar:SetPoint("TOPLEFT", parent, "TOPLEFT", 2, -2) -- Same anchor as healthBar
-	bar:SetStatusBarTexture("Interface/TargetingFrame/UI-StatusBar")
-	bar:SetStatusBarColor(0.2, 0.8, 0.2, 0.6) -- Semi-transparent bright green
-	bar:Hide()
-	return bar
 end
 
 local function CreateSpellButton(parent, index)
@@ -229,9 +200,11 @@ local function InitialConfigFunction(self)
 	self:SetAttribute("type1", "target")
 	self:RegisterForClicks("AnyUp")
 
-	self.predictBar = CreatePredictBar(self)
+	self.predictBar = CreateBar(self, "_PredictBar", 24, {0.2, 0.8, 0.2, 0.6})
+	self.predictBar:Hide()
 	self.healthBar = CreateBar(self, "HealthBar", 24, {0, 1, 0})
 	self.healthBar:SetFrameLevel(self.predictBar:GetFrameLevel() + 1) -- healthBar renders above predictBar
+	self.healthBar.text = self.healthBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	self.healthBar.text:SetPoint("LEFT", 6, 0)
 	self.healthBar.text:SetJustifyH("LEFT")
 	
@@ -360,7 +333,6 @@ function Healbox:CreateOptionsUI()
 		slider:SetValue(initVal)
 		label:SetText(text .. ": " .. string_format(formatStr, initVal))
 		slider:SetScript("OnValueChanged", OnChanged)
-		return slider
 	end
 
 	-- In combat, UpdateButtons defers secure button show/hide until PLAYER_REGEN_ENABLED
@@ -377,7 +349,6 @@ function Healbox:CreateOptionsUI()
 			if updateFunc then updateFunc() end
 		end)
 		cb:SetChecked(DB[dbKey])
-		return cb
 	end
 
 	CreateCheckbox("PredictBar", "Show Predicted Heals", -160, "showPredictBar", function() Healbox:UpdatePredictBars() end)
@@ -435,7 +406,7 @@ end
 
 local function UpdateFramePredict(frame, hc, now4)
 	local unit = hc and frame.TargetUnit
-	if type(unit) == "string" and UnitExists(unit) and UnitIsConnected(unit) and not UnitIsDeadOrGhost(unit) then
+	if unit and UnitExists(unit) and UnitIsConnected(unit) and not UnitIsDeadOrGhost(unit) then
 		local guid = UnitGUID(unit)
 		-- No cutoff for casts so slow heals show immediately; 4s window for HoTs/bombs
 		local predictedHeal = guid and math_floor(((hc:GetHealAmount(guid, hc.CASTED_HEALS) or 0) + (hc:GetHealAmount(guid, hc.HOT_HEALS + hc.BOMB_HEALS, now4) or 0)) * (hc:GetHealModifier(guid) or 1)) or 0
@@ -488,14 +459,27 @@ function Healbox:ADDON_LOADED(name)
 end
 
 function Healbox:PLAYER_LOGIN()
-	-- Pre-compute CuresByName cache (Healium optimization - cache lookup table once)
-	for _, data in ipairs(SPELL_LIST) do
+	-- 3.3.5a has no API returning dispel type per spell; localized once into CuresByName and GC'd
+	local spellList = {
+		{ 2782, { Curse = true } },
+		{ 2893, { Poison = true } },
+		{ 8946, { Poison = true } },
+		{ 552, { Disease = true } },
+		{ 528, { Disease = true } },
+		{ 527, { Magic = true } },
+		{ 32375, { Magic = true } },
+		{ 526, { Poison = true, Disease = true } }, -- Cure Toxins (3.1.0+)
+		{ 51886, { Poison = true, Disease = true, Curse = true } },
+		{ 1152, { Poison = true, Disease = true } },
+		{ 4987, { Poison = true, Disease = true, Magic = true } },
+		{ 475, { Curse = true } },
+	}
+	for i = 1, #spellList do
+		local data = spellList[i]
 		local name = GetSpellInfo(data[1])
-		if name then 
-			if not CuresByName[name] then CuresByName[name] = {} end
-			for k, v in pairs(data[2]) do
-				if v then CuresByName[name][k] = true end
-			end
+		if name then
+			CuresByName[name] = CuresByName[name] or {}
+			for k in pairs(data[2]) do CuresByName[name][k] = true end
 		end
 	end
 
@@ -591,8 +575,8 @@ end
 -- WoW 3.3.5a SecureGroupHeader can stay blank after roster/combat/zone transitions
 function Healbox:RefreshHeader()
 	SyncHealComm(self)
-	self:PLAYER_ROLES_ASSIGNED()
 	if InCombatLockdown() then
+		self:PLAYER_ROLES_ASSIGNED()
 		self.pendingRosterUpdate = true
 		return
 	end
@@ -762,10 +746,7 @@ function Healbox:UpdateButtons()
 		end
 		for i = count + 1, MAX_BUTTONS do frame.spellButtons[i]:Hide() end
 
-		if frame.CurseBar then
-			local last = count > 0 and frame.spellButtons[count] or frame
-			frame.CurseBar:SetPoint("RIGHT", last, "RIGHT", 4, 0)
-		end
+		frame.CurseBar:SetPoint("RIGHT", frame.spellButtons[count] or frame, "RIGHT", 4, 0)
 	end
 	self:UpdateCooldowns()
 end
@@ -817,7 +798,7 @@ function Healbox:OnUpdateTimer()
 		local frame = self.activeFrames[fi]
 		local unit = frame.TargetUnit
 		if unit then
-			local canCheck = type(unit) == "string" and UnitIsVisible(unit) and not UnitIsDeadOrGhost(unit)
+			local canCheck = UnitIsVisible(unit) and not UnitIsDeadOrGhost(unit)
 			for i = 1, count do
 				local spellName = spells[i]
 				if type(spellName) == "string" and spellName ~= "" then
@@ -918,22 +899,20 @@ function Healbox:UpdateUnitBuffs(frame, unit)
 		if not name then break end
 		if unitCaster == "player" and self.activeSpellsHash[name] then
 			local buffFrame = frame.buffFrames[buffIndex]
-			if buffFrame then
-				buffFrame.icon:SetTexture(icon)
-				buffFrame.count:SetText((count or 0) > 1 and count or "")
-				if duration and duration > 0 then
-					buffFrame.cooldown:SetCooldown(expirationTime - duration, duration)
-					buffFrame.cooldown:Show()
-				else
-					buffFrame.cooldown:Hide()
-				end
-				buffFrame:Show()
-				buffIndex = buffIndex + 1
-				if buffIndex > 4 then break end
+			buffFrame.icon:SetTexture(icon)
+			buffFrame.count:SetText((count or 0) > 1 and count or "")
+			if duration and duration > 0 then
+				buffFrame.cooldown:SetCooldown(expirationTime - duration, duration)
+				buffFrame.cooldown:Show()
+			else
+				buffFrame.cooldown:Hide()
 			end
+			buffFrame:Show()
+			buffIndex = buffIndex + 1
+			if buffIndex > 4 then break end
 		end
 	end
-	for i = buffIndex, 4 do if frame.buffFrames[i] then frame.buffFrames[i]:Hide() end end
+	for i = buffIndex, 4 do frame.buffFrames[i]:Hide() end
 end
 
 ---@param frame any
